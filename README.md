@@ -4,10 +4,10 @@ Android app for **intentional social media use**: the home screen has no feed, e
 
 **APK:** [GitHub Releases](https://github.com/Musul/no-scroller/releases/latest)  
 **Package:** `com.noscroller.app`  
-**Version:** 1.4.0  
+**Version:** 1.4.1  
 **Min Android:** 8.0 (API 26)  
 **Target:** Android 16 (API 36)  
-**SHA-256:** `E787BDC7221280178822A0D65A8A4198B09DDB3BD918B7E4888B6A1AFECE6B64`
+**SHA-256:** `7DEFEC1CC7584AFC0CD4768A884A4B2CA863D36CBA37D8DAC82D5F288704292D`
 
 > The APK is signed with the Android debug key so it is installable as a personal sideload. If you later install a build signed with a different key, uninstall the old one first.
 
@@ -15,15 +15,22 @@ Android app for **intentional social media use**: the home screen has no feed, e
 
 ## Install
 
-1. Download `NoScroller-1.4.0.apk` from [Releases](https://github.com/Musul/no-scroller/releases/latest).
+1. Download `NoScroller-1.4.1.apk` from [Releases](https://github.com/Musul/no-scroller/releases/latest).
 2. Allow installing unknown apps for the file manager/browser you use.
 3. Install it.
 
 Or with ADB:
 
 ```powershell
-adb install -r NoScroller-1.4.0.apk
+adb install -r NoScroller-1.4.1.apk
 ```
+
+### What changed in 1.4.1
+
+- **Post mode now starts with “Fit video”**. Portrait reels and videos are shown complete with black bars instead of being cropped to fill the screen. “Fill video” remains available in the three-dot menu.
+- **Stalled videos fall back automatically.** If a post video only paints its first frame, never starts playing, or reports a playback error, the app opens the original post in the timed browser after a short check, instead of leaving a frozen thumbnail.
+- **Black carousels fall back automatically.** If the clean post page ends up with no playing video and no visible full-screen image (for example, an Instagram carousel the embed cannot render), the app now redirects to the timed browser.
+- The same media check is used for native videos, clean-post WebViews and failed link resolution.
 
 ### What changed in 1.4.0
 

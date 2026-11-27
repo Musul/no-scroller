@@ -75,7 +75,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -97,7 +96,9 @@ import com.noscroller.app.web.injectCleanView
 import com.noscroller.app.web.injectFullscreenMedia
 import com.noscroller.app.web.loadAfterLayout
 import com.noscroller.app.web.mobileUserAgent
+import com.noscroller.app.web.probeFullscreenMedia
 import com.noscroller.app.web.setFullscreenMediaFit
+import kotlinx.coroutines.delay
 
 @Composable
 fun ViewerScreen(
@@ -561,7 +562,6 @@ private fun VideoContent(
     val lifecycleOwner = LocalLifecycleOwner.current
     var ended by remember(video.mediaUrl) { mutableStateOf(false) }
     var error by remember(video.mediaUrl) { mutableStateOf<String?>(null) }
-    var playerView by remember(video.mediaUrl) { mutableStateOf<PlayerView?>(null) }
 
     val exoPlayer = remember(video.mediaUrl) {
         val headers = video.headers
@@ -586,14 +586,6 @@ private fun VideoContent(
                 error = playerError.localizedMessage ?: "Playback error"
                 onFallback()
             }
-
-            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                playerView?.resizeMode = if (videoSize.height > videoSize.width) {
-                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                } else {
-                    AspectRatioFrameLayout.RESIZE_MODE_FIT
-                }
-            }
         }
         exoPlayer.addListener(listener)
         val observer = LifecycleEventObserver { _, event ->
@@ -607,6 +599,13 @@ private fun VideoContent(
             lifecycleOwner.lifecycle.removeObserver(observer)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
+        }
+    }
+
+    LaunchedEffect(exoPlayer) {
+        delay(8_000)
+        if (!exoPlayer.isPlaying && exoPlayer.currentPosition < 500) {
+            onFallback()
         }
     }
 
@@ -627,7 +626,6 @@ private fun VideoContent(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
-                    playerView = this
                 }
             },
             update = { view -> view.player = exoPlayer },
@@ -893,9 +891,11 @@ private fun CleanPostScreen(
     var progress by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var fullscreen by remember { mutableStateOf(true) }
-    var fillScreen by remember { mutableStateOf(true) }
+    var fillScreen by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var fallbackTriggered by remember { mutableStateOf(false) }
+    var probeScheduled by remember { mutableStateOf(false) }
+    var disposed by remember { mutableStateOf(false) }
     val fullscreenState = rememberUpdatedState(fullscreen)
     val fillScreenState = rememberUpdatedState(fillScreen)
 
@@ -915,6 +915,7 @@ private fun CleanPostScreen(
             onPageStarted = {
                 progress = 0
                 error = null
+                probeScheduled = false
             },
             onPageFinished = {
                 progress = 100
@@ -922,6 +923,19 @@ private fun CleanPostScreen(
                     injectFullscreenMedia(webView, fillScreenState.value)
                 } else {
                     injectCleanView(webView)
+                }
+                if (!probeScheduled) {
+                    probeScheduled = true
+                    webView.postDelayed({
+                        if (!disposed && !fallbackTriggered) {
+                            probeFullscreenMedia(webView) { playable ->
+                                if (!playable && !disposed && !fallbackTriggered) {
+                                    fallbackTriggered = true
+                                    onFallback(sourceUrl)
+                                }
+                            }
+                        }
+                    }, 6_500)
                 }
             },
             onBlocked = {
@@ -939,6 +953,7 @@ private fun CleanPostScreen(
             onProgress = { progress = it },
         )
         onDispose {
+            disposed = true
             (webView.parent as? android.view.ViewGroup)?.removeView(webView)
             webView.dismissChromeOverlays()
             webView.stopLoading()

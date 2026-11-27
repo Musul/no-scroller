@@ -664,7 +664,7 @@ fun injectCleanView(webView: WebView) {
  * turns the largest video/image into a fixed, full-viewport player. The page
  * keeps its own player controls, so play/pause still work.
  */
-fun injectFullscreenMedia(webView: WebView, fillScreen: Boolean = true) {
+fun injectFullscreenMedia(webView: WebView, fillScreen: Boolean = false) {
     webView.evaluateJavascript(
         "window.__nsFillScreen=$fillScreen;\n$FULLSCREEN_MEDIA_JS",
         null,
@@ -701,6 +701,17 @@ fun setFullscreenMediaFit(webView: WebView, fillScreen: Boolean) {
  */
 fun injectVideoFullscreenButtons(webView: WebView) {
     webView.evaluateJavascript(VIDEO_FULLSCREEN_BUTTONS_JS, null)
+}
+
+/**
+ * Returns true when the full-screen page has a playing video or a visible image.
+ * A page with only a stalled first frame, a video error, or a black carousel
+ * returns false so the caller can fall back to the timed browser.
+ */
+fun probeFullscreenMedia(webView: WebView, onResult: (Boolean) -> Unit) {
+    webView.evaluateJavascript(MEDIA_PROBE_JS) { result ->
+        onResult(result?.contains("1") == true)
+    }
 }
 
 private const val TRACKING_JS = """
@@ -837,7 +848,7 @@ private const val FULLSCREEN_MEDIA_JS = """(function() {
     }
     function largestImage() {
       var images = Array.prototype.slice.call(document.images).filter(function(img) {
-        return img.naturalWidth >= 400 && img.naturalHeight >= 400;
+        return img.naturalWidth >= 200 && img.naturalHeight >= 200;
       });
       if (!images.length) return null;
       images.sort(function(a, b) {
@@ -861,6 +872,12 @@ private const val FULLSCREEN_MEDIA_JS = """(function() {
         video.controls = true;
         video.style.visibility = 'visible';
         fitVideo(video);
+        if (!video.paused && video.currentTime > 0.2) {
+          video.dataset.nsStarted = '1';
+        }
+        video.addEventListener('playing', function() {
+          video.dataset.nsStarted = '1';
+        }, { once: true });
         if (video.dataset.nsFullscreenPlayed !== '1') {
           video.dataset.nsFullscreenPlayed = '1';
           forcePlay(video);
@@ -977,5 +994,31 @@ private const val VIDEO_FULLSCREEN_BUTTONS_JS = """
   window.addEventListener('scroll', placeAll, { passive: true });
   window.addEventListener('resize', placeAll);
   setInterval(placeAll, 900);
+})();
+"""
+
+private const val MEDIA_PROBE_JS = """
+(function() {
+  try {
+    var video = document.querySelector('video');
+    if (video) {
+      var playing = !video.paused && (
+        video.currentTime > 0.2 ||
+        video.readyState >= 3 ||
+        video.dataset.nsStarted === '1'
+      );
+      return (playing && !video.error) ? '1' : '0';
+    }
+    var fullscreenImage = document.querySelector('img.ns-fullscreen-media');
+    if (fullscreenImage) {
+      var rect = fullscreenImage.getBoundingClientRect();
+      if (rect.width > 20 && rect.height > 20 && fullscreenImage.naturalWidth > 0) {
+        return '1';
+      }
+    }
+    return '0';
+  } catch (e) {
+    return '0';
+  }
 })();
 """
