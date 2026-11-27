@@ -560,6 +560,41 @@ fun injectCleanView(webView: WebView) {
     webView.evaluateJavascript(CLEAN_VIEW_JS, null)
 }
 
+/**
+ * Hides the embed chrome (profile header, caption, comments, action bar) and
+ * turns the largest video/image into a fixed, full-viewport player. The page
+ * keeps its own player controls, so play/pause still work.
+ */
+fun injectFullscreenMedia(webView: WebView, fillScreen: Boolean = true) {
+    webView.evaluateJavascript(
+        "window.__nsFillScreen=$fillScreen;\n$FULLSCREEN_MEDIA_JS",
+        null,
+    )
+}
+
+fun setFullscreenMediaFit(webView: WebView, fillScreen: Boolean) {
+    webView.evaluateJavascript(
+        """
+        (function() {
+          window.__nsFillScreen = $fillScreen;
+          var video = document.querySelector('video');
+          if (video) {
+            try {
+              video.style.setProperty(
+                'object-fit',
+                $fillScreen ? 'cover' : 'contain',
+                'important'
+              );
+              var promise = video.play();
+              if (promise && promise.catch) promise.catch(function() {});
+            } catch (e) {}
+          }
+        })();
+        """.trimIndent(),
+        null,
+    )
+}
+
 private const val TRACKING_JS = """
 (function() {
   if (window.__noScrollerTracking) return;
@@ -622,6 +657,143 @@ private const val CLEAN_VIEW_JS = """
     }
     setTimeout(playFirstVideo, 700);
     setTimeout(playFirstVideo, 1800);
+  } catch (e) {}
+})();
+"""
+
+private const val FULLSCREEN_MEDIA_JS = """
+(function() {
+  try {
+    if (!document.getElementById('ns-fullscreen-style')) {
+      var style = document.createElement('style');
+      style.id = 'ns-fullscreen-style';
+      style.textContent = `
+        html, body {
+          background: #000 !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          overflow: hidden !important;
+          overscroll-behavior: none !important;
+        }
+        body * { visibility: hidden !important; }
+        video, img.ns-fullscreen-media {
+          visibility: visible !important;
+          position: fixed !important;
+          top: 0 !important;
+          left: 0 !important;
+          width: 100vw !important;
+          height: 100vh !important;
+          max-width: none !important;
+          max-height: none !important;
+          object-fit: contain !important;
+          background: #000 !important;
+          z-index: 2147483647 !important;
+        }
+        [aria-label="Play video"], [aria-label="Play"] {
+          visibility: visible !important;
+          position: fixed !important;
+          top: 50% !important;
+          left: 50% !important;
+          transform: translate(-50%, -50%) !important;
+          width: 64px !important;
+          height: 64px !important;
+          z-index: 2147483648 !important;
+        }
+        ::-webkit-scrollbar { display: none !important; }
+      `;
+      (document.head || document.documentElement).appendChild(style);
+    }
+
+    function forcePlay(video) {
+      if (!video) return;
+      try { video.muted = false; } catch (e) {}
+      video.autoplay = true;
+      video.setAttribute('playsinline', '');
+      video.setAttribute('webkit-playsinline', '');
+      var promise = video.play();
+      if (promise && promise.catch) promise.catch(function() {});
+    }
+    function fitVideo(video) {
+      if (!video || !video.videoWidth || !video.videoHeight) return;
+      try {
+        if (typeof window.__nsFillScreen === 'boolean') {
+          video.style.setProperty(
+            'object-fit',
+            window.__nsFillScreen ? 'cover' : 'contain',
+            'important'
+          );
+          return;
+        }
+        var portrait = video.videoHeight > video.videoWidth;
+        video.style.setProperty('object-fit', portrait ? 'cover' : 'contain', 'important');
+      } catch (e) {}
+    }
+    function largestImage() {
+      var images = Array.prototype.slice.call(document.images).filter(function(img) {
+        return img.naturalWidth >= 400 && img.naturalHeight >= 400;
+      });
+      if (!images.length) return null;
+      images.sort(function(a, b) {
+        return (b.naturalWidth * b.naturalHeight) - (a.naturalWidth * a.naturalHeight);
+      });
+      return images[0];
+    }
+    function applyMedia() {
+      var video = document.querySelector('video');
+      if (video) {
+        Array.prototype.forEach.call(
+          document.querySelectorAll('img.ns-fullscreen-media'),
+          function(img) { img.classList.remove('ns-fullscreen-media'); }
+        );
+        Array.prototype.forEach.call(
+          document.querySelectorAll('[aria-label="Play video"], [aria-label="Play"]'),
+          function(button) {
+            try { button.style.setProperty('visibility', 'hidden', 'important'); } catch (e) {}
+          }
+        );
+        video.controls = true;
+        video.style.visibility = 'visible';
+        fitVideo(video);
+        if (video.dataset.nsFullscreenPlayed !== '1') {
+          video.dataset.nsFullscreenPlayed = '1';
+          forcePlay(video);
+          video.addEventListener('loadedmetadata', function() { fitVideo(video); forcePlay(video); }, { once: true });
+          video.addEventListener('loadeddata', function() { fitVideo(video); forcePlay(video); }, { once: true });
+          video.addEventListener('canplay', function() { fitVideo(video); forcePlay(video); }, { once: true });
+          var playTries = 0;
+          var playTimer = setInterval(function() {
+            fitVideo(video);
+            if (!video.paused || playTries++ > 10) {
+              clearInterval(playTimer);
+            } else {
+              forcePlay(video);
+            }
+          }, 1000);
+        }
+        return true;
+      }
+
+      var image = largestImage();
+      if (image) image.classList.add('ns-fullscreen-media');
+
+      var playButton = document.querySelector('[aria-label="Play video"], [aria-label="Play"]');
+      if (playButton) {
+        if (window.__nsPlayClicked !== '1') {
+          window.__nsPlayClicked = '1';
+          try { playButton.click(); } catch (e) {}
+        }
+        return false;
+      }
+      return image != null;
+    }
+
+    if (!applyMedia()) {
+      var tries = 0;
+      var timer = setInterval(function() {
+        tries++;
+        if (applyMedia() || tries > 24) clearInterval(timer);
+      }, 500);
+    }
   } catch (e) {}
 })();
 """

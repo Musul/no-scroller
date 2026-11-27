@@ -205,4 +205,9 @@
     <string name="viewer_title">Enlace</string>
     <string name="back_to_viewer">Volver al visor</string>
     <string name="interact_note">Estás en la página de la publicación. La navegación al feed está bloqueada.</string>
+    <string name="full_screen">Pantalla completa</string>
+    <string name="exit_full_screen">Salir de pantalla completa</string>
+    <string name="fit_video">Ajustar vídeo</string>
+    <string name="fill_video">Rellenar vídeo</string>
+    <string name="post_details">Detalles de la publicación</string>
 </resources>

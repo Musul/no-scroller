@@ -4,10 +4,10 @@ Android app for **intentional social media use**: the home screen has no feed, e
 
 **APK:** [GitHub Releases](https://github.com/Musul/no-scroller/releases/latest)  
 **Package:** `com.noscroller.app`  
-**Version:** 1.2.0  
+**Version:** 1.3.0  
 **Min Android:** 8.0 (API 26)  
 **Target:** Android 16 (API 36)  
-**SHA-256:** `EC8479F768FB30F7BAE0A609FB93EECCDD2B2295BCBBC89E4E6FAB4DCBA7F20C`
+**SHA-256:** `67879BA873408920DB8243CBEE463999CAC50D9F305CDC65C4B1EBC3CF14F90E`
 
 > The APK is signed with the Android debug key so it is installable as a personal sideload. If you later install a build signed with a different key, uninstall the old one first.
 
@@ -15,15 +15,24 @@ Android app for **intentional social media use**: the home screen has no feed, e
 
 ## Install
 
-1. Download `NoScroller-1.2.0.apk` from [Releases](https://github.com/Musul/no-scroller/releases/latest).
+1. Download `NoScroller-1.3.0.apk` from [Releases](https://github.com/Musul/no-scroller/releases/latest).
 2. Allow installing unknown apps for the file manager/browser you use.
 3. Install it.
 
 Or with ADB:
 
 ```powershell
-adb install -r NoScroller-1.2.0.apk
+adb install -r NoScroller-1.3.0.apk
 ```
+
+### What changed in 1.3.0
+
+- **Full-screen media when you open a shared link.** Instagram reels/posts, Facebook videos, TikTok videos and X posts now open with the media filling the screen instead of a page with headers, captions and comments. The single-post feed block is unchanged.
+- **The fallback embed view hides the site chrome** (profile header, “View on Instagram”, comments/action bar) and turns the video or largest image into a fixed full-viewport player. Portrait videos fill the screen; landscape videos keep their full frame with black bars.
+- **“Fill video / Fit video” toggle** in the full-screen menu, so you can choose between TikTok-style fill and seeing the entire frame.
+- **Native videos are full-screen too**, with a floating back/menu overlay and immersive mode (status and navigation bars hidden). Portrait videos use `RESIZE_MODE_ZOOM`; landscape videos use `FIT`.
+- **Image posts open in a full-screen swipeable pager**, with “Post details” in the menu for the caption and actions.
+- **The single-post page can be exited** to the normal layout with “Exit full screen” and re-entered from the “Full screen” action.
 
 ### What changed in 1.2.0
 

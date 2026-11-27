@@ -1,5 +1,6 @@
 package com.noscroller.app.ui
 
+import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,22 +28,53 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.noscroller.app.R
 import com.noscroller.app.data.SocialNetwork
 import java.util.Locale
 
+/**
+ * Hides the status and navigation bars while [enabled] is true, so the media
+ * can use the whole display. Bars are restored when the effect leaves.
+ */
 @Composable
-fun networkBrandColor(network: SocialNetwork): Color {
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+fun ImmersiveMode(enabled: Boolean) {
+    val view = LocalView.current
+    val context = LocalContext.current
+    val activity = context as? Activity
+    DisposableEffect(enabled, view, activity) {
+        val controller = activity?.let { WindowCompat.getInsetsController(it.window, view) }
+        if (controller != null) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (enabled) {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+}
+
+@Composable
+fun networkBrandColor(network: SocialNetwork): Color {    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     return when (network) {
         SocialNetwork.FACEBOOK -> Color(0xFF4C8DFF)
         SocialNetwork.INSTAGRAM -> Color(0xFFE86A92)
