@@ -4,10 +4,10 @@ Android app for **intentional social media use**: the home screen has no feed, e
 
 **APK:** [GitHub Releases](https://github.com/Musul/no-scroller/releases/latest)  
 **Package:** `com.noscroller.app`  
-**Version:** 1.3.0  
+**Version:** 1.4.0  
 **Min Android:** 8.0 (API 26)  
 **Target:** Android 16 (API 36)  
-**SHA-256:** `67879BA873408920DB8243CBEE463999CAC50D9F305CDC65C4B1EBC3CF14F90E`
+**SHA-256:** `E787BDC7221280178822A0D65A8A4198B09DDB3BD918B7E4888B6A1AFECE6B64`
 
 > The APK is signed with the Android debug key so it is installable as a personal sideload. If you later install a build signed with a different key, uninstall the old one first.
 
@@ -15,15 +15,22 @@ Android app for **intentional social media use**: the home screen has no feed, e
 
 ## Install
 
-1. Download `NoScroller-1.3.0.apk` from [Releases](https://github.com/Musul/no-scroller/releases/latest).
+1. Download `NoScroller-1.4.0.apk` from [Releases](https://github.com/Musul/no-scroller/releases/latest).
 2. Allow installing unknown apps for the file manager/browser you use.
 3. Install it.
 
 Or with ADB:
 
 ```powershell
-adb install -r NoScroller-1.3.0.apk
+adb install -r NoScroller-1.4.0.apk
 ```
+
+### What changed in 1.4.0
+
+- **Automatic timed-browser fallback.** If the single-post viewer cannot resolve or play a video, or the clean post page fails to load, the app now opens the original post in the timed browser instead of leaving you on an error screen. A snackbar explains the fallback.
+- **Full-screen button on videos in the timed browser.** A small ⛶ button appears at the top-right of every `<video>` in the timed browser. Tapping it opens the page video in a true full-screen dialog with a close button, using WebView’s custom-view support.
+- The full-screen custom view hides the status and navigation bars and restores them when closed.
+- WebView pop-ups and custom views are dismissed when leaving the browser, so no stray dialogs remain.
 
 ### What changed in 1.3.0
 

@@ -216,4 +216,5 @@
     <string name="fit_video">Fit video</string>
     <string name="fill_video">Fill video</string>
     <string name="post_details">Post details</string>
+    <string name="opening_timed_browser">Could not load the video. Opening the post in the timed browser.</string>
 </resources>

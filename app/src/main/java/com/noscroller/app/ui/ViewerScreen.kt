@@ -92,6 +92,7 @@ import com.noscroller.app.links.LinkResolution
 import com.noscroller.app.web.SessionManager
 import com.noscroller.app.web.SinglePostPolicy
 import com.noscroller.app.web.configureWebView
+import com.noscroller.app.web.dismissChromeOverlays
 import com.noscroller.app.web.injectCleanView
 import com.noscroller.app.web.injectFullscreenMedia
 import com.noscroller.app.web.loadAfterLayout
@@ -119,6 +120,8 @@ fun ViewerScreen(
     var cleanWebUrl by remember(url) { mutableStateOf(url) }
     var cleanWebSource by remember(url) { mutableStateOf(url) }
     var showPostDetails by remember(url) { mutableStateOf(false) }
+    var fallbackUrl by remember(url) { mutableStateOf<String?>(null) }
+    var autoFallbackDone by remember(url) { mutableStateOf(false) }
 
     val network = remember(url) {
         LinkParser.networkFor(url)
@@ -143,6 +146,20 @@ fun ViewerScreen(
         showCleanWeb = true
     }
 
+    LaunchedEffect(fallbackUrl) {
+        val target = fallbackUrl ?: return@LaunchedEffect
+        fallbackUrl = null
+        vm.emitMessage(R.string.opening_timed_browser)
+        val fallbackNetwork = LinkParser.networkFor(target) ?: network
+        if (fallbackNetwork != null) {
+            onOpenBrowser(fallbackNetwork, target)
+        } else {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
+            }
+        }
+    }
+
     if (showCleanWeb) {
         CleanPostScreen(
             startUrl = cleanWebUrl,
@@ -151,11 +168,19 @@ fun ViewerScreen(
             account = network?.let { vm.accountFor(it) },
             onClose = { showCleanWeb = false },
             onOpenBrowser = { n, target -> onOpenBrowser(n, target) },
+            onFallback = { target -> fallbackUrl = target },
         )
         return
     }
 
     val current = resolution
+    LaunchedEffect(current, loading) {
+        val failure = current as? LinkResolution.Failure ?: return@LaunchedEffect
+        if (!loading && !autoFallbackDone) {
+            autoFallbackDone = true
+            fallbackUrl = failure.sourceUrl
+        }
+    }
     val resolvedNetwork = when (current) {
         is LinkResolution.Video -> current.network
         is LinkResolution.Post -> current.network
@@ -172,6 +197,7 @@ fun ViewerScreen(
             account = current.network?.let { vm.accountFor(it) },
             onClose = onBack,
             onOpenBrowser = { n, target -> onOpenBrowser(n, target) },
+            onFallback = { target -> fallbackUrl = target },
         )
         return
     }
@@ -228,6 +254,7 @@ fun ViewerScreen(
                         video = current,
                         onCleanView = { openCleanWeb(current.embedUrl ?: current.sourceUrl, current.sourceUrl) },
                         onClose = onBack,
+                        onFallback = { fallbackUrl = current.sourceUrl },
                     )
                     current is LinkResolution.Post -> PostContent(
                         post = current,
@@ -528,6 +555,7 @@ private fun VideoContent(
     video: LinkResolution.Video,
     onCleanView: () -> Unit,
     onClose: () -> Unit,
+    onFallback: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -556,6 +584,7 @@ private fun VideoContent(
 
             override fun onPlayerError(playerError: PlaybackException) {
                 error = playerError.localizedMessage ?: "Playback error"
+                onFallback()
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -850,6 +879,7 @@ private fun CleanPostScreen(
     account: Account?,
     onClose: () -> Unit,
     onOpenBrowser: ((SocialNetwork, String) -> Unit)? = null,
+    onFallback: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val webView = remember {
@@ -865,6 +895,7 @@ private fun CleanPostScreen(
     var fullscreen by remember { mutableStateOf(true) }
     var fillScreen by remember { mutableStateOf(true) }
     var menuOpen by remember { mutableStateOf(false) }
+    var fallbackTriggered by remember { mutableStateOf(false) }
     val fullscreenState = rememberUpdatedState(fullscreen)
     val fillScreenState = rememberUpdatedState(fillScreen)
 
@@ -881,7 +912,10 @@ private fun CleanPostScreen(
             desktopMode = false,
             tracking = null,
             policy = SinglePostPolicy(sourceUrl),
-            onPageStarted = { progress = 0 },
+            onPageStarted = {
+                progress = 0
+                error = null
+            },
             onPageFinished = {
                 progress = 100
                 if (fullscreenState.value) {
@@ -893,11 +927,20 @@ private fun CleanPostScreen(
             onBlocked = {
                 Toast.makeText(context, R.string.navigation_blocked, Toast.LENGTH_SHORT).show()
             },
-            onError = { error = it },
+            onError = { message ->
+                if (!message.contains("ABORTED", ignoreCase = true)) {
+                    error = message
+                    if (!fallbackTriggered) {
+                        fallbackTriggered = true
+                        onFallback(sourceUrl)
+                    }
+                }
+            },
             onProgress = { progress = it },
         )
         onDispose {
             (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+            webView.dismissChromeOverlays()
             webView.stopLoading()
             webView.destroy()
         }

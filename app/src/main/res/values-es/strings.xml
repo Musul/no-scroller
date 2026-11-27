@@ -210,4 +210,5 @@
     <string name="fit_video">Ajustar vídeo</string>
     <string name="fill_video">Rellenar vídeo</string>
     <string name="post_details">Detalles de la publicación</string>
+    <string name="opening_timed_browser">No se pudo cargar el vídeo. Abriendo la publicación en el navegador con temporizador.</string>
 </resources>

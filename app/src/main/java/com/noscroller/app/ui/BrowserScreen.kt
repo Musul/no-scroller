@@ -63,6 +63,8 @@ import com.noscroller.app.usage.UsageTracker
 import com.noscroller.app.web.AllowAllPolicy
 import com.noscroller.app.web.SessionManager
 import com.noscroller.app.web.configureWebView
+import com.noscroller.app.web.dismissChromeOverlays
+import com.noscroller.app.web.injectVideoFullscreenButtons
 import com.noscroller.app.web.loadAfterLayout
 import kotlinx.coroutines.delay
 import java.time.LocalDate
@@ -142,6 +144,7 @@ fun BrowserScreen(
             onPageFinished = {
                 progress = 100
                 vm.ensureLoggedIn(account)
+                injectVideoFullscreenButtons(webView)
             },
             onBlocked = {
                 Toast.makeText(context, R.string.external_link_blocked, Toast.LENGTH_SHORT).show()
@@ -181,6 +184,7 @@ fun BrowserScreen(
             tracker.setResumed(false)
             tracker.persistNow()
             vm.snapshotAccount(account)
+            webView.dismissChromeOverlays()
             (webView.parent as? android.view.ViewGroup)?.removeView(webView)
             webView.stopLoading()
             webView.destroy()

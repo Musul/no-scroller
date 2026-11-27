@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Message
 import android.util.Log
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
@@ -22,6 +23,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.doOnLayout
 import androidx.webkit.UserAgentMetadata
 import androidx.webkit.WebSettingsCompat
@@ -202,6 +206,10 @@ fun configureWebView(
     )
 }
 
+fun WebView.dismissChromeOverlays() {
+    (webChromeClient as? SocialChromeClient)?.dismissOverlays()
+}
+
 private class ActivityBridge(private val onActivity: () -> Unit) {
     @android.webkit.JavascriptInterface
     fun activity(kind: String) {
@@ -258,6 +266,9 @@ private class SocialChromeClient(
     private val onBlocked: (String) -> Unit,
 ) : WebChromeClient() {
     private val popups = mutableMapOf<WebView, Dialog>()
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var customViewDialog: Dialog? = null
 
     override fun onProgressChanged(view: WebView, newProgress: Int) {
         onProgress(newProgress)
@@ -350,6 +361,94 @@ private class SocialChromeClient(
 
     override fun onCloseWindow(window: WebView) {
         popups.remove(window)?.dismiss()
+    }
+
+    override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
+        if (customView != null) {
+            callback.onCustomViewHidden()
+            return
+        }
+        customView = view
+        customViewCallback = callback
+
+        val context = view.context
+        val container = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
+        container.addView(
+            view,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+
+        val close = TextView(context).apply {
+            text = "✕"
+            textSize = 22f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(210, 20, 24, 26))
+            }
+            setOnClickListener { dismissCustomView(notifyPage = true) }
+        }
+        val size = (42 * context.resources.displayMetrics.density).toInt()
+        val margin = (14 * context.resources.displayMetrics.density).toInt()
+        container.addView(
+            close,
+            FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.END).apply {
+                topMargin = margin
+                marginEnd = margin
+            },
+        )
+
+        val dialog = Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen).apply {
+            setContentView(container)
+            setOnDismissListener { dismissCustomView(notifyPage = false) }
+            window?.setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+        customViewDialog = dialog
+        dialog.show()
+
+        dialog.window?.let { window ->
+            WindowCompat.getInsetsController(window, container).apply {
+                systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    override fun onHideCustomView() {
+        dismissCustomView(notifyPage = false)
+    }
+
+    fun dismissOverlays() {
+        popups.values.toList().forEach { runCatching { it.dismiss() } }
+        popups.clear()
+        dismissCustomView(notifyPage = false)
+    }
+
+    private fun dismissCustomView(notifyPage: Boolean) {
+        val dialog = customViewDialog ?: return
+        customViewDialog = null
+        val callback = customViewCallback
+        customViewCallback = null
+        val view = customView
+        customView = null
+        dialog.window?.let { window ->
+            WindowCompat.getInsetsController(window, view ?: window.decorView)
+                .show(WindowInsetsCompat.Type.systemBars())
+        }
+        dialog.setOnDismissListener(null)
+        runCatching { dialog.dismiss() }
+        if (view != null) {
+            (view.parent as? ViewGroup)?.removeView(view)
+        }
+        if (notifyPage) callback?.onCustomViewHidden()
     }
 
     private fun copySettings(target: WebView) {
@@ -595,6 +694,15 @@ fun setFullscreenMediaFit(webView: WebView, fillScreen: Boolean) {
     )
 }
 
+/**
+ * Adds a small full-screen button on every video in the timed browser. The
+ * button asks the page video to enter fullscreen; WebChromeClient's custom-view
+ * callback then hosts it in a full-screen dialog.
+ */
+fun injectVideoFullscreenButtons(webView: WebView) {
+    webView.evaluateJavascript(VIDEO_FULLSCREEN_BUTTONS_JS, null)
+}
+
 private const val TRACKING_JS = """
 (function() {
   if (window.__noScrollerTracking) return;
@@ -661,8 +769,7 @@ private const val CLEAN_VIEW_JS = """
 })();
 """
 
-private const val FULLSCREEN_MEDIA_JS = """
-(function() {
+private const val FULLSCREEN_MEDIA_JS = """(function() {
   try {
     if (!document.getElementById('ns-fullscreen-style')) {
       var style = document.createElement('style');
@@ -795,5 +902,80 @@ private const val FULLSCREEN_MEDIA_JS = """
       }, 500);
     }
   } catch (e) {}
+})();
+"""
+
+private const val VIDEO_FULLSCREEN_BUTTONS_JS = """
+(function() {
+  if (window.__nsVideoFullscreenButtons) return;
+  window.__nsVideoFullscreenButtons = true;
+
+  var buttons = new Map();
+
+  function enterFullscreen(video) {
+    try {
+      if (video.webkitEnterFullscreen) {
+        video.webkitEnterFullscreen();
+        return;
+      }
+      if (video.requestFullscreen) {
+        video.requestFullscreen();
+        return;
+      }
+      if (video.webkitRequestFullscreen) {
+        video.webkitRequestFullscreen();
+      }
+    } catch (e) {}
+  }
+
+  function placeAll() {
+    document.querySelectorAll('video').forEach(function(video) {
+      var button = buttons.get(video);
+      if (!button) return;
+      var rect = video.getBoundingClientRect();
+      if (rect.width < 80 || rect.height < 80 ||
+          rect.bottom < 0 || rect.top > window.innerHeight) {
+        button.style.display = 'none';
+        return;
+      }
+      button.style.display = 'flex';
+      button.style.left = Math.max(8, rect.left + rect.width - 46) + 'px';
+      button.style.top = Math.max(8, rect.top + 8) + 'px';
+    });
+  }
+
+  function add(video) {
+    if (!video || buttons.has(video)) return;
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.setAttribute('aria-label', 'Full screen');
+    button.textContent = '⛶';
+    button.style.cssText =
+      'position:fixed;z-index:2147483647;width:36px;height:36px;padding:0;' +
+      'border:1px solid rgba(255,255,255,.55);border-radius:50%;' +
+      'background:rgba(0,0,0,.55);color:#fff;font-size:20px;line-height:1;' +
+      'display:flex;align-items:center;justify-content:center;cursor:pointer;';
+    button.addEventListener('click', function(event) {
+      event.preventDefault();
+      event.stopPropagation();
+      enterFullscreen(video);
+    }, true);
+    document.body.appendChild(button);
+    buttons.set(video, button);
+    placeAll();
+  }
+
+  function scan() {
+    document.querySelectorAll('video').forEach(add);
+  }
+
+  scan();
+  new MutationObserver(scan).observe(document.documentElement, {
+    childList: true,
+    subtree: true
+  });
+  window.addEventListener('scroll', placeAll, { passive: true });
+  window.addEventListener('resize', placeAll);
+  setInterval(placeAll, 900);
 })();
 """
