@@ -1,0 +1,405 @@
+package com.noscroller.app
+
+import android.app.Application
+import android.content.Intent
+import androidx.annotation.StringRes
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.noscroller.app.data.Account
+import com.noscroller.app.data.AppRepository
+import com.noscroller.app.data.AppSettings
+import com.noscroller.app.data.CredentialVault
+import com.noscroller.app.data.PinHasher
+import com.noscroller.app.data.SavedLink
+import com.noscroller.app.data.SocialNetwork
+import com.noscroller.app.data.UsageState
+import com.noscroller.app.links.LinkParser
+import com.noscroller.app.links.LinkResolution
+import com.noscroller.app.links.LinkResolver
+import com.noscroller.app.web.CookieSnapshots
+import com.noscroller.app.web.SessionManager
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+
+data class BrowserLaunch(
+    val network: SocialNetwork,
+    val accountId: String?,
+    val initialUrl: String? = null,
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val repository = AppRepository(application)
+    private val vault = CredentialVault(application)
+    private val cookieSnapshots = CookieSnapshots(application)
+
+    val settings: StateFlow<AppSettings> = repository.settings.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        AppSettings(),
+    )
+    val accounts: StateFlow<List<Account>> = repository.accounts.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        emptyList(),
+    )
+    val links: StateFlow<List<SavedLink>> = repository.links.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        emptyList(),
+    )
+    val usage: StateFlow<UsageState> = repository.usage.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        UsageState(),
+    )
+
+    private val _dataReady = MutableStateFlow(false)
+    val dataReady: StateFlow<Boolean> = _dataReady.asStateFlow()
+
+    private val _locked = MutableStateFlow(false)
+    val locked: StateFlow<Boolean> = _locked.asStateFlow()
+
+    private val _messages = MutableSharedFlow<Int>(extraBufferCapacity = 8)
+    val messages = _messages
+
+    private val _pendingViewer = MutableStateFlow<String?>(null)
+    val pendingViewer = _pendingViewer.asStateFlow()
+
+    private val _activeViewerUrl = MutableStateFlow<String?>(null)
+    val activeViewerUrl = _activeViewerUrl.asStateFlow()
+
+    private val _pendingBrowser = MutableStateFlow<BrowserLaunch?>(null)
+    val pendingBrowser = _pendingBrowser.asStateFlow()
+
+    private val _activeBrowserUrl = MutableStateFlow<String?>(null)
+    val activeBrowserUrl = _activeBrowserUrl.asStateFlow()
+
+    private var lastIntentSignature: String? = null
+
+    init {
+        viewModelScope.launch {
+            val initialSettings = repository.settings.first()
+            repository.accounts.first()
+            repository.links.first()
+            repository.usage.first()
+            _locked.value = initialSettings.hasPin() && initialSettings.appLock
+            _dataReady.value = true
+        }
+    }
+
+    fun consumePendingViewer() {
+        _pendingViewer.value = null
+    }
+
+    fun consumePendingBrowser() {
+        _pendingBrowser.value = null
+    }
+
+    fun consumeActiveBrowserUrl(): String? {
+        val value = _activeBrowserUrl.value
+        _activeBrowserUrl.value = null
+        return value
+    }
+
+    fun closeViewer() {
+        _activeViewerUrl.value = null
+    }
+
+    fun openViewer(url: String, source: String = "received") {
+        val parsed = LinkParser.parse(url)
+        if (parsed == null) {
+            emitMessage(R.string.invalid_link)
+            return
+        }
+        _activeViewerUrl.value = parsed.url
+        _pendingViewer.value = parsed.url
+        viewModelScope.launch {
+            repository.addLink(
+                SavedLink(
+                    url = parsed.url,
+                    network = parsed.network,
+                    source = source,
+                )
+            )
+        }
+    }
+
+    fun openSavedLink(link: SavedLink) {
+        _activeViewerUrl.value = link.url
+        _pendingViewer.value = link.url
+    }
+
+    fun launchBrowser(network: SocialNetwork, url: String? = null) {
+        val account = accountFor(network)
+        if (account == null) {
+            emitMessage(R.string.no_accounts)
+            _pendingBrowser.value = BrowserLaunch(network, null, url)
+            return
+        }
+        _activeBrowserUrl.value = url
+        _pendingBrowser.value = BrowserLaunch(network, account.id, url)
+    }
+
+    fun switchAccount(network: SocialNetwork, account: Account) {
+        _activeBrowserUrl.value = null
+        _pendingBrowser.value = BrowserLaunch(network, account.id, null)
+    }
+
+    fun accountFor(network: SocialNetwork): Account? {
+        val all = accounts.value.filter { it.network == network }
+        return all.firstOrNull { it.isDefault } ?: all.firstOrNull()
+    }
+
+    fun accountById(id: String?): Account? = accounts.value.firstOrNull { it.id == id }
+
+    fun accountsFor(network: SocialNetwork): List<Account> =
+        accounts.value.filter { it.network == network }
+
+    suspend fun resolveLink(url: String): LinkResolution {
+        val network = LinkParser.networkFor(url)
+        val account = network?.let { accountFor(it) }
+        val resolver = LinkResolver(
+            cookieProvider = { cookieNetwork, requestUrl ->
+                SessionManager.cookiesFor(
+                    account?.takeIf { it.network == cookieNetwork },
+                    requestUrl,
+                )
+            },
+            usePublicResolvers = settings.value.publicResolvers,
+        )
+        return resolver.resolve(url)
+    }
+
+    suspend fun addAccount(
+        network: SocialNetwork,
+        label: String,
+        username: String,
+        password: String,
+        saveCredentials: Boolean,
+    ): Account? {
+        val cleanLabel = label.trim()
+        if (cleanLabel.isBlank()) {
+            emitMessage(R.string.account_label_required)
+            return null
+        }
+        if (accounts.value.any { it.network == network && it.label.equals(cleanLabel, ignoreCase = true) }) {
+            emitMessage(R.string.account_exists)
+            return null
+        }
+        val isFirst = accounts.value.none { it.network == network }
+        val account = Account(
+            network = network,
+            label = cleanLabel,
+            isDefault = isFirst,
+        )
+        repository.upsertAccount(account)
+        if (saveCredentials && (username.isNotBlank() || password.isNotBlank())) {
+            vault.save(account.id, username, password)
+        }
+        return account
+    }
+
+    suspend fun deleteAccount(account: Account) {
+        SessionManager.clearProfile(account)
+        cookieSnapshots.clear(account)
+        vault.delete(account.id)
+        repository.deleteAccount(account.id)
+    }
+
+    fun setDefaultAccount(account: Account) {
+        viewModelScope.launch {
+            repository.setDefaultAccount(account.id)
+            emitMessage(R.string.default_updated)
+        }
+    }
+
+    fun markLoggedIn(accountId: String, loggedIn: Boolean) {
+        viewModelScope.launch {
+            repository.updateAccount(accountId) { it.copy(loggedIn = loggedIn) }
+        }
+    }
+
+    fun ensureLoggedIn(account: Account) {
+        if (account.loggedIn) return
+        viewModelScope.launch {
+            if (SessionManager.hasSession(account)) {
+                repository.updateAccount(account.id) { it.copy(loggedIn = true) }
+            }
+        }
+    }
+
+    fun saveCredentials(accountId: String, username: String, password: String): Boolean {
+        return vault.save(accountId, username, password)
+    }
+
+    fun getCredentials(accountId: String): com.noscroller.app.data.SavedCredentials? = vault.load(accountId)
+
+    fun hasCredentials(accountId: String): Boolean = vault.has(accountId)
+
+    fun setLanguage(language: String) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(language = language) }
+        }
+    }
+
+    fun setLimit(network: SocialNetwork, minutes: Int) {
+        viewModelScope.launch {
+            repository.updateSettings { settings ->
+                settings.copy(
+                    limits = settings.limits + (network.key to minutes.coerceIn(1, 240)),
+                )
+            }
+        }
+    }
+
+    fun setHardLimits(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(hardLimits = enabled) }
+        }
+    }
+
+    fun setIdleSeconds(seconds: Int) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(idleSeconds = seconds.coerceIn(5, 90)) }
+        }
+    }
+
+    fun setPublicResolvers(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(publicResolvers = enabled) }
+        }
+    }
+
+    fun dismissOnboarding() {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(onboardingDismissed = true) }
+        }
+    }
+
+    suspend fun setUsage(network: SocialNetwork, millis: Long) {
+        repository.setUsed(network, LocalDate.now().toString(), millis)
+    }
+
+    fun recordUsage(network: SocialNetwork, millis: Long) {
+        viewModelScope.launch {
+            repository.setUsed(network, LocalDate.now().toString(), millis)
+        }
+    }
+
+    fun snapshotAccount(account: Account) {
+        viewModelScope.launch {
+            SessionManager.snapshotFallback(getApplication(), account)
+        }
+    }
+
+    fun usedToday(network: SocialNetwork): Long {
+        val state = usage.value
+        return if (state.date == LocalDate.now().toString()) state.usedMillis(network) else 0L
+    }
+
+    fun verifyPin(pin: String): Boolean {
+        val current = settings.value
+        val salt = current.pinSalt ?: return false
+        val hash = current.pinHash ?: return false
+        return PinHasher.verify(pin, salt, hash)
+    }
+
+    fun setPin(pin: String) {
+        val salt = PinHasher.newSalt()
+        val hash = PinHasher.hash(pin, salt)
+        viewModelScope.launch {
+            repository.updateSettings {
+                it.copy(pinSalt = salt, pinHash = hash)
+            }
+            emitMessage(R.string.pin_enabled)
+        }
+    }
+
+    fun removePin() {
+        viewModelScope.launch {
+            repository.updateSettings {
+                it.copy(pinSalt = null, pinHash = null, appLock = false)
+            }
+            emitMessage(R.string.pin_removed)
+        }
+    }
+
+    fun setAppLock(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(appLock = enabled) }
+        }
+    }
+
+    fun unlockApp(pin: String): Boolean {
+        if (verifyPin(pin)) {
+            _locked.value = false
+            return true
+        }
+        emitMessage(R.string.wrong_pin)
+        return false
+    }
+
+    fun deleteLink(link: SavedLink) {
+        viewModelScope.launch {
+            repository.deleteLink(link.id)
+        }
+    }
+
+    fun clearLinks() {
+        viewModelScope.launch {
+            repository.clearLinks()
+        }
+    }
+
+    fun clearAllData() {
+        viewModelScope.launch {
+            SessionManager.clearAllProfiles(accounts.value)
+            cookieSnapshots.clearAll()
+            vault.clear()
+            repository.clearAll()
+            _activeViewerUrl.value = null
+            _pendingViewer.value = null
+            _pendingBrowser.value = null
+            _activeBrowserUrl.value = null
+            emitMessage(R.string.clear_data_done)
+        }
+    }
+
+    fun handleIntent(intent: Intent?) {
+        if (intent == null) return
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+        val signature = "${intent.action}|${intent.data}|$text"
+        if (signature == lastIntentSignature) return
+        lastIntentSignature = signature
+
+        when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                val url = intent.dataString
+                if (url.isNullOrBlank()) {
+                    emitMessage(R.string.invalid_link)
+                } else {
+                    openViewer(url, source = "received")
+                }
+            }
+            Intent.ACTION_SEND -> {
+                val url = text?.let(LinkParser::extractUrl)
+                if (url.isNullOrBlank()) {
+                    emitMessage(R.string.no_url_found)
+                } else {
+                    openViewer(url, source = "shared")
+                }
+            }
+        }
+    }
+
+    fun emitMessage(@StringRes message: Int) {
+        _messages.tryEmit(message)
+    }
+}

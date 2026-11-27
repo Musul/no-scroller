@@ -1,0 +1,226 @@
+# No-Scroller
+
+Android app for **intentional social media use**: the home screen has no feed, each network gets a hard daily budget, and links shared from WhatsApp open as a single post or raw video instead of dropping you into an infinite feed.
+
+**APK:** [GitHub Releases](https://github.com/Musul/no-scroller/releases/latest)  
+**Package:** `com.noscroller.app`  
+**Version:** 1.1.0  
+**Min Android:** 8.0 (API 26)  
+**Target:** Android 16 (API 36)  
+**SHA-256:** `15B75BF893162ADF5D0557061A316DCC10C675410FC3210578FAF466FFC06999`
+
+> The APK is signed with the Android debug key so it is installable as a personal sideload. If you later install a build signed with a different key, uninstall the old one first.
+
+---
+
+## Install
+
+1. Download `NoScroller-1.1.0.apk` from [Releases](https://github.com/Musul/no-scroller/releases/latest).
+2. Allow installing unknown apps for the file manager/browser you use.
+3. Install it.
+
+Or with ADB:
+
+```powershell
+adb install -r NoScroller-1.1.0.apk
+```
+
+### What changed in 1.1.0
+
+- **Fixed the blank X/TikTok login screens.** The WebView inside Compose was using `WRAP_CONTENT`; in that state, modern CSS `100dvh` units resolve to `0px`, collapsing X's new Jetfuel login page and similar layouts. All WebViews now use `MATCH_PARENT`, so `dvh/svh` get the real viewport.
+- The app now sends accounts that are not connected to the **login screen** instead of opening a browser session and consuming timer time.
+- TikTok's “Get the full app experience” sheet is dismissed automatically by the login helper (“Not now”).
+- Facebook single-post links were verified opening in the clean single-post view with the video visible.
+- Tested on an **Android 17 (API 37) emulator with WebView 145**. The latest Android System WebView at the time of writing is **159.x** (November 2026); the app uses the system WebView.
+
+---
+
+## First setup
+
+1. Open **No-Scroller**.
+2. **Settings → Link handling → Open system settings**.
+3. On Android 12+, enable **Open supported links / Add links** for:
+   - Instagram
+   - Facebook
+   - TikTok
+   - X
+4. Add an account per network from the home cards.
+5. Sign in. When the session is ready, tap **Save session**.
+6. Optional: set the daily limit, idle timeout, PIN and app lock.
+7. Optional: choose **Español** or **English** in Settings → Language.
+
+### Link handling caveat
+
+WhatsApp sometimes opens links in its own in-app browser, which no third-party app can intercept. The reliable fallback is:
+
+**WhatsApp → Share → No-Scroller**
+
+That works even when Android does not let No-Scroller be the default link handler.
+
+YouTube links are intentionally not handled; they open in YouTube as requested.
+
+---
+
+## What is implemented
+
+### Home / focus hub
+- No feed on launch.
+- Remaining time per network and total.
+- Account count per network.
+- Saved-link inbox.
+- Paste-a-link box.
+- Setup card for Android link handling.
+- Reminder to use WhatsApp Share.
+
+### Accounts
+- Multiple accounts per network.
+- Default account per network.
+- Account labels.
+- Re-login.
+- Delete account + session.
+- Optional encrypted username/password vault (Android Keystore, AES-GCM). “Fill saved login” only fills fields; it never submits a form and never sends credentials anywhere.
+- Session isolation through modern WebView multi-profile support. On old WebViews the app shows a warning and uses best-effort cookie snapshots.
+
+### Hard timer
+- Default **20 minutes per network per day** (configurable 5–120 min).
+- Starts when you touch/scroll in a network’s feed, or while a video is playing.
+- Pauses after 10 seconds without scroll/tap/video (configurable 10/20/30/60 s).
+- Stops when the app leaves the foreground; there is no background service.
+- Timer chip in the top-right corner while browsing.
+- **Hard stop at zero**: the feed is replaced by a lock screen until midnight. There is no “extend” button.
+- Viewing a single shared link is exempt from the feed timer; the clean link viewer has no feed.
+- Usage persists across app restarts.
+- Resets automatically with the date.
+
+### Link viewer
+- **TikTok**: on-device extraction of the direct MP4, with page cookies and referer headers. Tested playing a real TikTok video.
+- **X**: public fxtwitter/vxtwitter resolvers (toggleable for privacy), local page parsing fallback, direct video, photos, text posts and official single-post embed fallback. Tested with a real X video and a text post.
+- **Instagram / Facebook**: on-device extraction where the page allows it; otherwise a single-post embed/clean WebView. No feed and no recommended content. Tested with a public Facebook video link: it opened in the clean single-post view with the video visible.
+- **Direct media**: `.mp4`, `.m3u8`, `.webm` links play in a minimal player.
+- Photos and text posts are rendered natively with “Open post” / copy-link actions.
+- “Open post” opens only the single post in a constrained WebView. Feed/profile navigation is blocked; likes/comments still work where the site allows them.
+- Stories, profiles and feed links are not treated as single posts: the app offers to open them in the timed browser instead.
+- Links are saved automatically to the inbox.
+- Error states offer retry, clean view, copy link, and open in timed browser.
+
+### No notification / no background
+- No notification permission.
+- No services, alarms, WorkManager jobs or background timers.
+- Closing the app stops the timer and pauses the WebView.
+- No telemetry, analytics or account servers.
+
+### Language
+- English and Spanish.
+- System default or forced language.
+- Settings and all app UI are localized.
+
+### PIN
+- Optional 4-digit PIN.
+- Optional app lock on launch.
+- Settings requires the PIN.
+- Removing the PIN is possible from Settings.
+- If you forget the PIN, Android’s “Clear storage” is the recovery path; this deletes accounts and saved links.
+
+---
+
+## Platform limits you should know
+
+1. **Facebook and Instagram may still block embedded logins on some accounts/versions.** The blank X/TikTok screen bug is fixed in 1.1.0, but Meta can present a login wall or an app redirect.  
+   - Try **Desktop mode** in the login screen first.
+   - Make sure Android System WebView is updated.
+   - If Meta insists on its native app, that account may not be log-in-able inside an embedded browser on that WebView version.
+2. **Extractors are best-effort.** TikTok’s page format can change; X relies partly on public resolvers; Instagram/Facebook may need a session. The app always falls back to a single-post clean view instead of the feed.
+3. **Multi-account isolation** needs AndroidX WebKit multi-profile support (modern WebView). Without it, the app warns you and uses cookie snapshots, which can make sessions interfere.
+4. **The release APK is debug-key signed**, suitable for personal sideloading. It is not a Play Store release.
+5. **Not tested on a physical Pixel 6.** It was built and smoke-tested on an **Android 17 (API 37) x86_64 emulator with WebView 145**, plus an Android 13 emulator for old-WebView behavior. The current Android System WebView release is **159.x** (November 2026); the app uses the system WebView, not a bundled one.
+6. **Platform terms of service** may prohibit automated extraction or embedding. This is a personal-use tool; you are responsible for how you use it.
+7. **YouTube is not supported by design.**
+
+---
+
+## Why Kotlin instead of Rust
+
+Rust cannot render an Android UI or drive the system WebView. The Android shell, WebView lifecycle, cookies/profiles, intents, Compose UI and Media3 player are all Kotlin/Java APIs. Rewriting a networking/parser layer in Rust would add JNI, NDK and packaging complexity while the real performance bottleneck remains the WebView renderer and network. The app therefore uses **Kotlin + Jetpack Compose**, which is the fast and correct choice here.
+
+## Why not CloakDroid / GeckoView
+
+The blank X/TikTok screens were **not** an anti-bot limitation in this case. They were caused by the WebView being laid out as `WRAP_CONTENT` inside Compose, which makes CSS `100dvh` resolve to `0px` and collapses the login page. Setting `MATCH_PARENT` fixed the page without replacing the browser engine.
+
+GeckoView is a valid alternative, but it is heavy:
+
+- The arm64 GeckoView AAR is around **90 MB compressed** and roughly **190 MB uncompressed**; installed footprint is larger.
+- It increases startup time and memory use compared with the system WebView.
+- CloakDroid is a full GeckoView browser with anti-detect/proxy features, not a small library. On a Pixel 6 it can run smoothly, but it is noticeably heavier than WebView and unnecessary for this app now.
+- GeckoView has no simple public cookie API; raw-video extraction would need a WebExtension or a different extraction path.
+
+If X/TikTok ever become truly incompatible with WebView again, a separate optional GeckoView build is the next step, not a replacement of the current lightweight APK.
+
+---
+
+## Build
+
+Requirements:
+- JDK 17
+- Android SDK 36 (`platforms;android-36`, build-tools 35/36)
+- Internet access for Gradle dependencies
+
+```powershell
+.\gradlew.bat testDebugUnitTest assembleRelease
+```
+
+Output:
+
+```
+app/build/outputs/apk/release/app-release.apk
+```
+
+The release build is minified with R8 and signed with the local debug keystore (see `app/build.gradle.kts`). For a real distribution, generate your own keystore and replace the release signing config.
+
+### Tests
+
+```powershell
+.\gradlew.bat testDebugUnitTest
+```
+
+Covered:
+- URL normalization, WhatsApp text extraction, network detection, post/profile/story classification.
+- Timer start, idle pause, budget stop, persistence and initial blocked state.
+
+---
+
+## Architecture
+
+- **Kotlin 2.1 / Jetpack Compose / Material 3**
+- **WebView** with AndroidX WebKit profiles for per-account cookie/storage isolation.
+- **Media3 ExoPlayer** for direct MP4/HLS playback.
+- **DataStore Preferences + kotlinx.serialization** for settings, accounts, links and usage.
+- **OkHttp + Jsoup** for link extraction.
+- **Coil** for post images.
+- **Android Keystore** for optional encrypted credentials.
+- **No services, receivers, alarms or notifications.**
+
+Key files:
+
+```
+app/src/main/java/com/noscroller/app/
+  MainActivity.kt                  deep links / share intents
+  MainViewModel.kt                 app state and account/link actions
+  data/Models.kt                   networks, accounts, settings, usage
+  data/AppRepository.kt            DataStore persistence
+  data/CredentialVault.kt          Keystore-encrypted credentials
+  data/PinHasher.kt                PBKDF2 PIN hashing
+  usage/UsageTracker.kt            the scroll-only hard timer
+  web/SessionManager.kt            WebView profiles / cookies
+  web/WebViewSupport.kt            WebView config, popups, clean mode
+  links/LinkParser.kt              URL parsing / classification
+  links/LinkResolver.kt            TikTok/X/IG/FB/direct media extraction
+  ui/                              Compose screens
+```
+
+---
+
+## Final notes
+
+- The timer measures **feed engagement**, not app usage: login, settings and single-link viewing are not counted.
+- The link viewer is deliberately separated from the feed. It has no “next video”, no recommendations and no infinite scroll.
+- If a network changes its page and a video stops extracting, the fallback still keeps you on one post; the feed is not an option.

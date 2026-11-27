@@ -1,0 +1,290 @@
+package com.noscroller.app.ui
+
+import android.webkit.WebView
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.noscroller.app.MainViewModel
+import com.noscroller.app.R
+import com.noscroller.app.data.Account
+import com.noscroller.app.web.AllowAllPolicy
+import com.noscroller.app.web.SessionManager
+import com.noscroller.app.data.SocialNetwork
+import com.noscroller.app.web.configureWebView
+import com.noscroller.app.web.dismissTikTokAppPrompt
+import com.noscroller.app.web.fillCredentials
+import com.noscroller.app.web.loadAfterLayout
+import kotlinx.coroutines.launch
+
+@Composable
+fun LoginScreen(
+    account: Account,
+    vm: MainViewModel,
+    onBack: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    var desktopMode by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var progress by remember { mutableIntStateOf(0) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var showNoSessionDialog by remember { mutableStateOf(false) }
+
+    val credentials = remember(account.id) { vm.getCredentials(account.id) }
+    val webView = remember(desktopMode) {
+        WebView(context).apply {
+            layoutParams = android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+    }
+    val initialUrl = account.network.loginUrl
+
+    BackHandler {
+        if (webView.canGoBack()) webView.goBack() else onBack()
+    }
+
+    DisposableEffect(webView) {
+        configureWebView(
+            webView = webView,
+            account = account,
+            desktopMode = desktopMode,
+            tracking = null,
+            policy = AllowAllPolicy,
+            onPageStarted = {
+                loading = true
+                errorText = null
+            },
+            onPageFinished = {
+                loading = false
+                progress = 100
+                if (account.network == SocialNetwork.TIKTOK) {
+                    dismissTikTokAppPrompt(webView)
+                }
+            },
+            onBlocked = {
+                Toast.makeText(context, R.string.external_link_blocked, Toast.LENGTH_SHORT).show()
+            },
+            onError = { message ->
+                loading = false
+                errorText = message
+            },
+            onProgress = { progress = it },
+        )
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> webView.onPause()
+                Lifecycle.Event.ON_RESUME -> webView.onResume()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+            webView.stopLoading()
+            webView.destroy()
+        }
+    }
+
+    LaunchedEffect(webView) {
+        if (!SessionManager.profilesSupported()) {
+            SessionManager.restoreFallback(context, account)
+        }
+        webView.loadAfterLayout(initialUrl)
+    }
+
+    fun saveSession() {
+        scope.launch {
+            vm.markLoggedIn(account.id, true)
+            SessionManager.snapshotFallback(context, account)
+            vm.emitMessage(R.string.session_saved)
+            onSaved()
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        ScreenTopBar(
+            title = stringResource(R.string.login_title, networkDisplayName(account.network)),
+            onBack = onBack,
+            actions = {
+                TextButton(onClick = { desktopMode = !desktopMode }) {
+                    Text(
+                        text = stringResource(R.string.desktop_mode),
+                        color = if (desktopMode) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            },
+        )
+
+        if (loading) {
+            LinearProgressIndicator(
+                progress = { progress / 100f },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        errorText?.let {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(0.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.network_unavailable),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { webView.reload() }) {
+                        Text(stringResource(R.string.retry))
+                    }
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            key(webView) {
+                AndroidView(
+                    factory = { webView },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 3.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.login_help),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = stringResource(R.string.login_blank_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (credentials != null &&
+                        (credentials.username.isNotBlank() || credentials.password.isNotBlank())
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                fillCredentials(webView, credentials) { filled ->
+                                    vm.emitMessage(
+                                        if (filled) R.string.credentials_filled
+                                        else R.string.credentials_not_filled
+                                    )
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(stringResource(R.string.fill_saved_login))
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                if (SessionManager.hasSession(account)) {
+                                    saveSession()
+                                } else {
+                                    showNoSessionDialog = true
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.save_session))
+                    }
+                }
+            }
+        }
+    }
+
+    if (showNoSessionDialog) {
+        AlertDialog(
+            onDismissRequest = { showNoSessionDialog = false },
+            title = { Text(stringResource(R.string.save_session)) },
+            text = { Text(stringResource(R.string.no_session_detected)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showNoSessionDialog = false
+                        saveSession()
+                    },
+                ) {
+                    Text(stringResource(R.string.save_anyway))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNoSessionDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+}

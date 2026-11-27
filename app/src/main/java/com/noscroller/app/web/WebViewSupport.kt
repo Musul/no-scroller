@@ -1,0 +1,609 @@
+package com.noscroller.app.web
+
+import android.annotation.SuppressLint
+import android.app.Dialog
+import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Message
+import android.util.Log
+import android.view.Gravity
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.SslErrorHandler
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.core.view.doOnLayout
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
+import com.noscroller.app.data.Account
+import com.noscroller.app.data.SavedCredentials
+import com.noscroller.app.data.SocialNetwork
+import org.json.JSONObject
+
+interface UrlPolicy {
+    fun allow(url: String): Boolean
+}
+
+object AllowAllPolicy : UrlPolicy {
+    override fun allow(url: String): Boolean =
+        url.startsWith("https://") || url.startsWith("http://") || url == "about:blank"
+}
+
+/**
+ * Allows only the single post being viewed. The feed, profiles and home pages are blocked,
+ * while likes, comments and other XHR interactions keep working inside the post.
+ */
+class SinglePostPolicy(sourceUrl: String) : UrlPolicy {
+    private val network = SessionManager.networkFromUrl(sourceUrl)
+    private val uri = runCatching { Uri.parse(sourceUrl) }.getOrNull()
+    private val host = uri?.host?.lowercase().orEmpty()
+    private val path = uri?.path.orEmpty()
+    private val query = uri?.query.orEmpty()
+
+    private val xStatusId = Regex("/(?:i/)?(?:web/)?status(?:es)?/(\\d+)").find(path)?.groupValues?.getOrNull(1)
+    private val tiktokId = Regex("/video/(\\d+)").find(path)?.groupValues?.getOrNull(1)
+        ?: Regex("(\\d{15,25})").find(path)?.groupValues?.getOrNull(1)
+    private val instagramCode = Regex("/(?:p|reel|tv)/([A-Za-z0-9_-]+)").find(path)?.groupValues?.getOrNull(1)
+    private val facebookId = Regex("/(?:reel|videos)/(\\d+)").find(path)?.groupValues?.getOrNull(1)
+        ?: Regex("[?&]v=(\\d+)").find(query)?.groupValues?.getOrNull(1)
+
+    override fun allow(url: String): Boolean {
+        if (url == "about:blank") return true
+        val candidate = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val scheme = candidate.scheme?.lowercase()
+        if (scheme != "https" && scheme != "http") return false
+        val candidateHost = candidate.host?.lowercase().orEmpty()
+        val candidatePath = candidate.path.orEmpty()
+        val candidateQuery = candidate.query.orEmpty()
+
+        return when (network) {
+            SocialNetwork.X -> {
+                val isEmbed = candidateHost == "platform.twitter.com" &&
+                    candidatePath.startsWith("/embed/Tweet.html")
+                val isStatus = candidateHost == "x.com" || candidateHost.endsWith(".x.com") ||
+                    candidateHost == "twitter.com" || candidateHost.endsWith(".twitter.com")
+                isEmbed || (isStatus && xStatusId != null && candidatePath.contains("/status/$xStatusId"))
+            }
+            SocialNetwork.TIKTOK -> {
+                val isEmbed = hostMatches(candidateHost, "tiktok.com") &&
+                    candidatePath.startsWith("/embed/v2/") &&
+                    (tiktokId == null || candidatePath.contains(tiktokId))
+                val isVideo = hostMatches(candidateHost, "tiktok.com") &&
+                    candidatePath.contains("/video/") &&
+                    (tiktokId == null || candidatePath.contains(tiktokId))
+                isEmbed || isVideo
+            }
+            SocialNetwork.INSTAGRAM -> {
+                if (!hostMatches(candidateHost, "instagram.com")) return false
+                val isEmbed = candidatePath.startsWith("/embed/") ||
+                    candidatePath.contains("/embed/captioned")
+                val isPost = instagramCode != null && (
+                    candidatePath.startsWith("/p/$instagramCode") ||
+                        candidatePath.startsWith("/reel/$instagramCode") ||
+                        candidatePath.startsWith("/tv/$instagramCode")
+                    )
+                isEmbed || isPost
+            }
+            SocialNetwork.FACEBOOK -> {
+                if (!hostMatches(candidateHost, "facebook.com") && candidateHost != "fb.watch") return false
+                val isPlugin = candidatePath.startsWith("/plugins/video.php")
+                val isReel = facebookId != null &&
+                    (candidatePath.contains("/reel/$facebookId") || candidatePath.contains("/videos/$facebookId"))
+                val isWatch = facebookId != null &&
+                    (candidatePath.startsWith("/watch") || candidateQuery.contains("v=$facebookId"))
+                isPlugin || isReel || isWatch
+            }
+            null -> {
+                host.isNotEmpty() && candidateHost == host && candidatePath == path
+            }
+        }
+    }
+
+    private fun hostMatches(candidate: String, base: String): Boolean =
+        candidate == base || candidate.endsWith(".$base")
+}
+
+fun configureWebView(
+    webView: WebView,
+    account: Account?,
+    desktopMode: Boolean,
+    tracking: ((String) -> Unit)? = null,
+    policy: UrlPolicy = AllowAllPolicy,
+    onPageStarted: (String) -> Unit = {},
+    onPageFinished: (String) -> Unit = {},
+    onBlocked: (String) -> Unit = {},
+    onError: (String) -> Unit = {},
+    onProgress: (Int) -> Unit = {},
+    onTitle: (String) -> Unit = {},
+) {
+    // Compose's AndroidView defaults to WRAP_CONTENT. With WRAP_CONTENT, WebView
+    // reports 0px for dynamic viewport units (100dvh/100svh), which collapses
+    // modern login pages such as X and TikTok into a blank screen.
+    webView.layoutParams = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+    )
+
+    SessionManager.applyProfile(webView, account)
+
+    @SuppressLint("SetJavaScriptEnabled")
+    val settings = webView.settings
+    settings.javaScriptEnabled = true
+    settings.domStorageEnabled = true
+    settings.databaseEnabled = true
+    settings.loadsImagesAutomatically = true
+    settings.mediaPlaybackRequiresUserGesture = false
+    settings.javaScriptCanOpenWindowsAutomatically = true
+    settings.setSupportMultipleWindows(true)
+    settings.useWideViewPort = true
+    settings.loadWithOverviewMode = true
+    settings.builtInZoomControls = false
+    settings.displayZoomControls = false
+    settings.setSupportZoom(false)
+    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+    settings.allowFileAccess = false
+    settings.allowContentAccess = false
+    settings.cacheMode = WebSettings.LOAD_DEFAULT
+    applyChromeIdentity(settings, desktopMode)
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
+        runCatching { WebSettingsCompat.setSafeBrowsingEnabled(settings, true) }
+    }
+
+    webView.setBackgroundColor(Color.TRANSPARENT)
+    webView.isHorizontalScrollBarEnabled = false
+    webView.overScrollMode = android.view.View.OVER_SCROLL_NEVER
+    CookieManager.getInstance().setAcceptCookie(true)
+    CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+
+    if (tracking != null) {
+        webView.addJavascriptInterface(
+            ActivityBridge { tracking("js") },
+            "NoScroller",
+        )
+    }
+
+    webView.webViewClient = SocialWebViewClient(
+        policy = policy,
+        onPageStarted = onPageStarted,
+        onPageFinished = { url ->
+            onPageFinished(url)
+            if (tracking != null) injectTracking(webView)
+        },
+        onBlocked = onBlocked,
+        onError = onError,
+    )
+
+    webView.webChromeClient = SocialChromeClient(
+        account = account,
+        desktopMode = desktopMode,
+        onProgress = onProgress,
+        onTitle = onTitle,
+        onBlocked = onBlocked,
+    )
+}
+
+private class ActivityBridge(private val onActivity: () -> Unit) {
+    @android.webkit.JavascriptInterface
+    fun activity(kind: String) {
+        onActivity()
+    }
+}
+
+private class SocialWebViewClient(
+    private val policy: UrlPolicy,
+    private val onPageStarted: (String) -> Unit,
+    private val onPageFinished: (String) -> Unit,
+    private val onBlocked: (String) -> Unit,
+    private val onError: (String) -> Unit,
+) : WebViewClient() {
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        val url = request.url.toString()
+        if (policy.allow(url)) return false
+        onBlocked(url)
+        return true
+    }
+
+    override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+        super.onPageStarted(view, url, favicon)
+        onPageStarted(url)
+    }
+
+    override fun onPageFinished(view: WebView, url: String) {
+        super.onPageFinished(view, url)
+        onPageFinished(url)
+    }
+
+    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+        super.onReceivedError(view, request, error)
+        if (request.isForMainFrame) {
+            onError(error.description?.toString().orEmpty())
+        }
+    }
+
+    override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) {
+        handler.cancel()
+    }
+
+    override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+        onError("WebView renderer stopped")
+        return true
+    }
+}
+
+private class SocialChromeClient(
+    private val account: Account?,
+    private val desktopMode: Boolean,
+    private val onProgress: (Int) -> Unit,
+    private val onTitle: (String) -> Unit,
+    private val onBlocked: (String) -> Unit,
+) : WebChromeClient() {
+    private val popups = mutableMapOf<WebView, Dialog>()
+
+    override fun onProgressChanged(view: WebView, newProgress: Int) {
+        onProgress(newProgress)
+    }
+
+    override fun onReceivedTitle(view: WebView, title: String?) {
+        if (!title.isNullOrBlank()) onTitle(title)
+    }
+
+    override fun onPermissionRequest(request: PermissionRequest) {
+        request.deny()
+    }
+
+    override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+        callback.invoke(origin, false, false)
+    }
+
+    override fun onCreateWindow(
+        view: WebView,
+        isDialog: Boolean,
+        isUserGesture: Boolean,
+        resultMsg: Message,
+    ): Boolean {
+        val context = view.context
+        val popup = WebView(context)
+        copySettings(popup)
+        SessionManager.applyProfile(popup, account)
+
+        popup.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val scheme = request.url.scheme?.lowercase()
+                return scheme != "https" && scheme != "http"
+            }
+
+            override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) {
+                handler.cancel()
+            }
+        }
+        popup.webChromeClient = this
+
+        val container = FrameLayout(context)
+        container.addView(
+            popup,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+
+        val close = TextView(context).apply {
+            text = "✕"
+            textSize = 22f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(210, 20, 24, 26))
+            }
+            setOnClickListener {
+                popups[popup]?.dismiss()
+            }
+        }
+        val size = (42 * context.resources.displayMetrics.density).toInt()
+        val margin = (14 * context.resources.displayMetrics.density).toInt()
+        container.addView(
+            close,
+            FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.END).apply {
+                topMargin = margin
+                marginEnd = margin
+            },
+        )
+
+        val dialog = Dialog(context).apply {
+            setContentView(container)
+            setOnDismissListener {
+                popups.remove(popup)
+                runCatching { popup.destroy() }
+            }
+            window?.setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+        popups[popup] = dialog
+        (resultMsg.obj as? WebView.WebViewTransport)?.webView = popup
+        resultMsg.sendToTarget()
+        dialog.show()
+        return true
+    }
+
+    override fun onCloseWindow(window: WebView) {
+        popups.remove(window)?.dismiss()
+    }
+
+    private fun copySettings(target: WebView) {
+        val settings = target.settings
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.databaseEnabled = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.setSupportMultipleWindows(true)
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = true
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        applyChromeIdentity(settings, desktopMode)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(target, true)
+        target.setBackgroundColor(Color.BLACK)
+    }
+}
+
+/**
+ * A WebView loaded before its first layout pass can keep a zero-width viewport,
+ * which makes some sites render a blank page. Load only after a non-zero layout.
+ */
+fun WebView.loadAfterLayout(url: String) {
+    doOnLayout {
+        loadUrl(url)
+    }
+}
+
+/**
+ * Instagram and other Meta properties reject logins when the WebView identifies
+ * itself as "Android WebView" in the User-Agent client hints, even if the legacy
+ * User-Agent string has been cleaned. Keep the UA string and the client hints
+ * consistent with a regular mobile Chrome build.
+ */
+private fun applyChromeIdentity(settings: WebSettings, desktopMode: Boolean) {
+    val fullVersion = webViewChromeVersion(settings)
+    val major = fullVersion.substringBefore('.')
+    val model = Build.MODEL.orEmpty().replace(Regex("[;()]"), " ").trim().ifBlank { "Android" }
+    val androidVersion = Build.VERSION.RELEASE.orEmpty().ifBlank { "14" }
+
+    settings.userAgentString = if (desktopMode) {
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/$major.0.0.0 Safari/537.36"
+    } else {
+        "Mozilla/5.0 (Linux; Android $androidVersion; $model) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/$major.0.0.0 Mobile Safari/537.36"
+    }
+
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) return
+    runCatching {
+        val brands = listOf(
+            UserAgentMetadata.BrandVersion.Builder()
+                .setBrand("Chromium")
+                .setMajorVersion(major)
+                .setFullVersion(fullVersion)
+                .build(),
+            UserAgentMetadata.BrandVersion.Builder()
+                .setBrand("Not.A/Brand")
+                .setMajorVersion("24")
+                .setFullVersion("24.0.0.0")
+                .build(),
+            UserAgentMetadata.BrandVersion.Builder()
+                .setBrand("Google Chrome")
+                .setMajorVersion(major)
+                .setFullVersion(fullVersion)
+                .build(),
+        )
+        val metadata = if (desktopMode) {
+            UserAgentMetadata.Builder()
+                .setBrandVersionList(brands)
+                .setFullVersion(fullVersion)
+                .setPlatform("Windows")
+                .setPlatformVersion("10.0.0")
+                .setArchitecture("x86")
+                .setModel("")
+                .setMobile(false)
+                .setBitness(64)
+                .setWow64(false)
+                .build()
+        } else {
+            UserAgentMetadata.Builder()
+                .setBrandVersionList(brands)
+                .setFullVersion(fullVersion)
+                .setPlatform("Android")
+                .setPlatformVersion(androidVersion)
+                .setArchitecture(Build.SUPPORTED_ABIS.firstOrNull().orEmpty())
+                .setModel(Build.MODEL.orEmpty())
+                .setMobile(true)
+                .setBitness(0)
+                .setWow64(false)
+                .build()
+        }
+        WebSettingsCompat.setUserAgentMetadata(settings, metadata)
+    }
+}
+
+private fun webViewChromeVersion(settings: WebSettings): String {
+    val default = runCatching { settings.userAgentString }.getOrNull().orEmpty()
+    return Regex("Chrome/([0-9][0-9.]+)").find(default)?.groupValues?.getOrNull(1)
+        ?: "158.0.0.0"
+}
+
+fun mobileUserAgent(context: Context): String {
+    val default = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull().orEmpty()
+    val fullVersion = Regex("Chrome/([0-9][0-9.]+)").find(default)?.groupValues?.getOrNull(1)
+        ?: "158.0.0.0"
+    val major = fullVersion.substringBefore('.')
+    val model = Build.MODEL.orEmpty().replace(Regex("[;()]"), " ").trim().ifBlank { "Android" }
+    val androidVersion = Build.VERSION.RELEASE.orEmpty().ifBlank { "14" }
+    return "Mozilla/5.0 (Linux; Android $androidVersion; $model) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) Chrome/$major.0.0.0 Mobile Safari/537.36"
+}
+
+fun injectTracking(webView: WebView) {
+    webView.evaluateJavascript(TRACKING_JS, null)
+}
+
+/**
+ * TikTok's login page often overlays a "Get the full app experience" sheet.
+ * The app is intentionally not installed, so dismiss the sheet for the user.
+ */
+fun dismissTikTokAppPrompt(webView: WebView) {
+    webView.evaluateJavascript(
+        """
+        (function() {
+          if (window.__nsDismissTikTokPrompt) return;
+          window.__nsDismissTikTokPrompt = true;
+          var labels = ['not now', 'ahora no', 'maybe later', 'más tarde', 'mas tarde'];
+          var tries = 0;
+          var timer = setInterval(function() {
+            tries++;
+            var nodes = document.querySelectorAll('button, [role="button"], a, div, span');
+            for (var i = 0; i < nodes.length; i++) {
+              var el = nodes[i];
+              var text = (el.innerText || '').trim().toLowerCase();
+              if (text && text.length < 30 && labels.indexOf(text) >= 0) {
+                try { el.click(); } catch (e) {}
+                clearInterval(timer);
+                return;
+              }
+            }
+            if (tries > 24) clearInterval(timer);
+          }, 500);
+        })();
+        """.trimIndent(),
+        null,
+    )
+}
+
+fun fillCredentials(webView: WebView, credentials: SavedCredentials, onResult: (Boolean) -> Unit) {
+    val user = JSONObject.quote(credentials.username)
+    val pass = JSONObject.quote(credentials.password)
+    val script = """
+        (function() {
+          try {
+            const user = $user;
+            const pass = $pass;
+            const visible = (el) => !!el && (el.offsetWidth > 0 || el.offsetHeight > 0);
+            const setValue = (el, value) => {
+              if (!el) return false;
+              const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+              const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+              if (setter) setter.call(el, value); else el.value = value;
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+              return true;
+            };
+            const find = (selectors) => selectors
+              .map((s) => Array.from(document.querySelectorAll(s)).find(visible))
+              .find(Boolean);
+            let filled = false;
+            if (user) {
+              const userEl = find([
+                'input[type="email"]', 'input[name="email"]', 'input[name="username"]',
+                'input[name="user"]', 'input[autocomplete="username"]',
+                'input[type="text"]'
+              ]);
+              if (userEl) filled = setValue(userEl, user) || filled;
+            }
+            if (pass) {
+              const passEl = find([
+                'input[type="password"]', 'input[name="password"]',
+                'input[name="pass"]', 'input[autocomplete="current-password"]'
+              ]);
+              if (passEl) filled = setValue(passEl, pass) || filled;
+            }
+            return filled;
+          } catch (e) { return false; }
+        })();
+    """.trimIndent()
+    webView.evaluateJavascript(script) { result ->
+        onResult(result?.contains("true") == true)
+    }
+}
+
+fun injectCleanView(webView: WebView) {
+    webView.evaluateJavascript(CLEAN_VIEW_JS, null)
+}
+
+private const val TRACKING_JS = """
+(function() {
+  if (window.__noScrollerTracking) return;
+  window.__noScrollerTracking = true;
+  var last = 0;
+  function ping(kind) {
+    var now = Date.now();
+    if (now - last < 450) return;
+    last = now;
+    try { if (window.NoScroller) window.NoScroller.activity(String(kind)); } catch (e) {}
+  }
+  ['scroll','touchstart','touchend','click','keydown','wheel'].forEach(function(ev) {
+    document.addEventListener(ev, function() { ping(ev); }, { passive: true, capture: true });
+  });
+  document.addEventListener('play', function() { ping('play'); }, true);
+  document.addEventListener('playing', function() { ping('playing'); }, true);
+  setInterval(function() {
+    var videos = document.querySelectorAll('video');
+    for (var i = 0; i < videos.length; i++) {
+      if (!videos[i].paused && !videos[i].ended) { ping('video'); break; }
+    }
+  }, 1500);
+})();
+"""
+
+private const val CLEAN_VIEW_JS = """
+(function() {
+  try {
+    if (document.getElementById('ns-clean-style')) return;
+    var style = document.createElement('style');
+    style.id = 'ns-clean-style';
+    style.textContent = `
+      html, body { overscroll-behavior: none !important; }
+      header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"],
+      [data-testid="BottomBar"], [data-testid="sidebarColumn"], [data-testid="TopBar"],
+      [class*="tiktok-embed-footer"], [class*="DivFooterContainer"],
+      [class*="DivBrowserModeContainer"], [id*="onetrust"], [class*="cookie-banner"],
+      [class*="CookieBanner"], [class*="app-banner"] {
+        display: none !important;
+      }
+      video, img { max-width: 100vw !important; }
+      video { max-height: 100vh !important; }
+    `;
+    document.head.appendChild(style);
+
+    document.querySelectorAll('a[target="_blank"]').forEach(function(a) {
+      a.target = '_self';
+    });
+    document.addEventListener('click', function(e) {
+      var a = e.target && e.target.closest ? e.target.closest('a') : null;
+      if (a && a.target === '_blank') { e.preventDefault(); a.target = '_self'; }
+    }, true);
+
+    function playFirstVideo() {
+      var video = document.querySelector('video');
+      if (!video) return;
+      try { video.muted = false; } catch (e) {}
+      var promise = video.play();
+      if (promise && promise.catch) promise.catch(function() {});
+    }
+    setTimeout(playFirstVideo, 700);
+    setTimeout(playFirstVideo, 1800);
+  } catch (e) {}
+})();
+"""

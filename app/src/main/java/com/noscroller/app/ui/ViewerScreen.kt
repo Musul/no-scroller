@@ -1,0 +1,796 @@
+package com.noscroller.app.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.view.ViewGroup
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
+import com.noscroller.app.MainViewModel
+import com.noscroller.app.R
+import com.noscroller.app.data.Account
+import com.noscroller.app.data.SocialNetwork
+import com.noscroller.app.links.LinkParser
+import com.noscroller.app.links.LinkResolution
+import com.noscroller.app.web.SessionManager
+import com.noscroller.app.web.SinglePostPolicy
+import com.noscroller.app.web.configureWebView
+import com.noscroller.app.web.injectCleanView
+import com.noscroller.app.web.loadAfterLayout
+import com.noscroller.app.web.mobileUserAgent
+
+@Composable
+fun ViewerScreen(
+    vm: MainViewModel,
+    onBack: () -> Unit,
+    onOpenBrowser: (SocialNetwork, String) -> Unit,
+) {
+    val context = LocalContext.current
+    val urlState by vm.activeViewerUrl.collectAsStateWithLifecycle()
+    if (urlState.isNullOrBlank()) {
+        LaunchedEffect(Unit) { onBack() }
+        return
+    }
+    val url = requireNotNull(urlState)
+
+    var resolution by remember(url) { mutableStateOf<LinkResolution?>(null) }
+    var loading by remember(url) { mutableStateOf(true) }
+    var retryToken by remember(url) { mutableIntStateOf(0) }
+    var showCleanWeb by remember(url) { mutableStateOf(false) }
+    var cleanWebUrl by remember(url) { mutableStateOf(url) }
+    var cleanWebSource by remember(url) { mutableStateOf(url) }
+
+    val network = remember(url) {
+        LinkParser.networkFor(url)
+    }
+
+    LaunchedEffect(url, retryToken) {
+        loading = true
+        showCleanWeb = false
+        resolution = vm.resolveLink(url)
+        loading = false
+    }
+
+    fun copyLink() {
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        manager.setPrimaryClip(ClipData.newPlainText("link", url))
+        Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
+    }
+
+    fun openCleanWeb(targetUrl: String, sourceUrl: String) {
+        cleanWebUrl = targetUrl
+        cleanWebSource = sourceUrl
+        showCleanWeb = true
+    }
+
+    if (showCleanWeb) {
+        CleanPostScreen(
+            startUrl = cleanWebUrl,
+            sourceUrl = cleanWebSource,
+            network = network,
+            account = network?.let { vm.accountFor(it) },
+            onClose = { showCleanWeb = false },
+        )
+        return
+    }
+
+    val current = resolution
+    val resolvedNetwork = when (current) {
+        is LinkResolution.Video -> current.network
+        is LinkResolution.Post -> current.network
+        is LinkResolution.Web -> current.network
+        is LinkResolution.Unsupported -> current.network
+        else -> network
+    }
+
+    if (!loading && current is LinkResolution.Web) {
+        CleanPostScreen(
+            startUrl = current.url,
+            sourceUrl = current.sourceUrl,
+            network = current.network,
+            account = current.network?.let { vm.accountFor(it) },
+            onClose = onBack,
+        )
+        return
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .navigationBarsPadding(),
+    ) {
+        ViewerTopBar(
+            network = resolvedNetwork,
+            onBack = onBack,
+            onCopy = ::copyLink,
+            onOpenPost = {
+                when (current) {
+                    is LinkResolution.Video -> openCleanWeb(current.sourceUrl, current.sourceUrl)
+                    is LinkResolution.Post -> openCleanWeb(current.sourceUrl, current.sourceUrl)
+                    is LinkResolution.Web -> openCleanWeb(current.url, current.sourceUrl)
+                    else -> Unit
+                }
+            },
+            onOpenBrowser = if (resolvedNetwork != null) {
+                { onOpenBrowser(resolvedNetwork, url) }
+            } else null,
+            canOpenPost = current is LinkResolution.Video ||
+                current is LinkResolution.Post ||
+                current is LinkResolution.Web,
+        )
+
+        Box(modifier = Modifier.weight(1f)) {
+            when {
+                loading -> ViewerLoading(url)
+                current == null -> ViewerError(
+                    title = stringResource(R.string.viewer_error_title),
+                    body = stringResource(R.string.viewer_error_desc),
+                    onRetry = { retryToken++ },
+                    onCleanView = { openCleanWeb(url, url) },
+                    onOpenBrowser = if (network != null) {
+                        { onOpenBrowser(network, url) }
+                    } else null,
+                    onCopy = ::copyLink,
+                )
+                current is LinkResolution.Video -> VideoContent(
+                    video = current,
+                    onOpenPost = { openCleanWeb(current.sourceUrl, current.sourceUrl) },
+                    onCleanView = { openCleanWeb(current.embedUrl ?: current.sourceUrl, current.sourceUrl) },
+                    onClose = onBack,
+                )
+                current is LinkResolution.Post -> PostContent(
+                    post = current,
+                    onOpenPost = { openCleanWeb(current.sourceUrl, current.sourceUrl) },
+                    onCopy = ::copyLink,
+                    onClose = onBack,
+                )
+                current is LinkResolution.Unsupported -> UnsupportedContent(
+                    resolution = current,
+                    onOpenBrowser = if (current.network != null) {
+                        { onOpenBrowser(current.network, current.sourceUrl) }
+                    } else null,
+                    onOpenExternal = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(current.sourceUrl)))
+                        }
+                    },
+                    onCopy = ::copyLink,
+                    onClose = onBack,
+                )
+                current is LinkResolution.Failure -> ViewerError(
+                    title = stringResource(R.string.viewer_error_title),
+                    body = stringResource(R.string.viewer_error_desc),
+                    onRetry = { retryToken++ },
+                    onCleanView = { openCleanWeb(current.sourceUrl, current.sourceUrl) },
+                    onOpenBrowser = network?.let { { onOpenBrowser(it, current.sourceUrl) } },
+                    onCopy = ::copyLink,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ViewerTopBar(
+    network: SocialNetwork?,
+    onBack: () -> Unit,
+    onCopy: () -> Unit,
+    onOpenPost: () -> Unit,
+    onOpenBrowser: (() -> Unit)?,
+    canOpenPost: Boolean,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .height(56.dp)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Default.ArrowBack, contentDescription = stringResource(R.string.back))
+            }
+            if (network != null) {
+                NetworkBadge(network, 30)
+                Spacer(Modifier.width(8.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = network?.let { networkDisplayName(it) } ?: stringResource(R.string.viewer_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(R.string.single_post_mode),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = null)
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.copy_link)) },
+                        onClick = {
+                            menuOpen = false
+                            onCopy()
+                        },
+                    )
+                    if (canOpenPost) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.open_post)) },
+                            onClick = {
+                                menuOpen = false
+                                onOpenPost()
+                            },
+                        )
+                    }
+                    if (onOpenBrowser != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.open_in_network)) },
+                            onClick = {
+                                menuOpen = false
+                                onOpenBrowser()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ViewerLoading(url: String) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator()
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.viewer_loading),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = url,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 28.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ViewerError(
+    title: String,
+    body: String,
+    onRetry: () -> Unit,
+    onCleanView: () -> Unit,
+    onOpenBrowser: (() -> Unit)?,
+    onCopy: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(text = "⚠", style = MaterialTheme.typography.displaySmall)
+        Spacer(Modifier.height(14.dp))
+        Text(text = title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(20.dp))
+        Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.retry))
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = onCleanView, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.try_clean_view))
+        }
+        Spacer(Modifier.height(8.dp))
+        if (onOpenBrowser != null) {
+            OutlinedButton(onClick = onOpenBrowser, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.open_in_network))
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        TextButton(onClick = onCopy, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.copy_link))
+        }
+    }
+}
+
+@Composable
+private fun UnsupportedContent(
+    resolution: LinkResolution.Unsupported,
+    onOpenBrowser: (() -> Unit)?,
+    onOpenExternal: () -> Unit,
+    onCopy: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (resolution.network != null) {
+            NetworkBadge(resolution.network, 56)
+            Spacer(Modifier.height(18.dp))
+        }
+        Text(
+            text = stringResource(R.string.link_unsupported),
+            style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.link_unsupported_desc),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(20.dp))
+        if (onOpenBrowser != null) {
+            Button(onClick = onOpenBrowser, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.open_in_network))
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.open_in_network_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        } else {
+            Button(onClick = onOpenExternal, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.open_external))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = onCopy, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.copy_link))
+        }
+        TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.close))
+        }
+    }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+private fun VideoContent(
+    video: LinkResolution.Video,
+    onOpenPost: () -> Unit,
+    onCleanView: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var ended by remember(video.mediaUrl) { mutableStateOf(false) }
+    var error by remember(video.mediaUrl) { mutableStateOf<String?>(null) }
+
+    val exoPlayer = remember(video.mediaUrl) {
+        val headers = video.headers
+        val dataSourceFactory = DefaultHttpDataSource.Factory()
+            .setDefaultRequestProperties(headers)
+            .setUserAgent(headers["User-Agent"] ?: mobileUserAgent(context))
+        val sourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        ExoPlayer.Builder(context, sourceFactory).build().apply {
+            setMediaItem(MediaItem.fromUri(video.mediaUrl))
+            prepare()
+            playWhenReady = true
+        }
+    }
+
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) ended = true
+            }
+
+            override fun onPlayerError(playerError: PlaybackException) {
+                error = playerError.localizedMessage ?: "Playback error"
+            }
+        }
+        exoPlayer.addListener(listener)
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> exoPlayer.pause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        player = exoPlayer
+                        useController = true
+                        controllerShowTimeoutMs = 3_000
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setShutterBackgroundColor(android.graphics.Color.BLACK)
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                    }
+                },
+                update = { view -> view.player = exoPlayer },
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            if (ended) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = stringResource(R.string.video_ended),
+                            color = Color.White,
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = {
+                                ended = false
+                                exoPlayer.seekTo(0)
+                                exoPlayer.play()
+                            },
+                        ) {
+                            Text(stringResource(R.string.watch_again))
+                        }
+                    }
+                }
+            }
+
+            if (error != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = stringResource(R.string.media_load_error),
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleLarge,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = onCleanView) {
+                        Text(stringResource(R.string.use_clean_view))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = onClose) {
+                        Text(stringResource(R.string.close), color = Color.White)
+                    }
+                }
+            }
+        }
+
+        Surface(color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.padding(16.dp)) {
+                Text(
+                    text = video.title ?: video.author ?: stringResource(R.string.single_post_mode),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!video.author.isNullOrBlank() && video.author != video.title) {
+                    Text(
+                        text = video.author,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = onOpenPost,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.open_post))
+                    }
+                    OutlinedButton(
+                        onClick = onClose,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.close))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PostContent(
+    post: LinkResolution.Post,
+    onOpenPost: () -> Unit,
+    onCopy: () -> Unit,
+    onClose: () -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            start = 18.dp,
+            end = 18.dp,
+            top = 12.dp,
+            bottom = 28.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        if (!post.title.isNullOrBlank() || !post.author.isNullOrBlank()) {
+            item {
+                Column {
+                    Text(
+                        text = post.title ?: post.author.orEmpty(),
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    if (!post.author.isNullOrBlank() && post.author != post.title) {
+                        Text(
+                            text = post.author,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        if (!post.text.isNullOrBlank()) {
+            item {
+                Text(
+                    text = post.text,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+        }
+        items(post.images) { imageUrl ->
+            AsyncImage(
+                model = imageUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(18.dp)),
+            )
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onOpenPost,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(R.string.open_post))
+                }
+                OutlinedButton(
+                    onClick = onCopy,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(R.string.copy_link))
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.close))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CleanPostScreen(
+    startUrl: String,
+    sourceUrl: String,
+    network: SocialNetwork?,
+    account: Account?,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val webView = remember {
+        android.webkit.WebView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+    }
+    var progress by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    BackHandler {
+        if (webView.canGoBack()) webView.goBack() else onClose()
+    }
+
+    DisposableEffect(webView) {
+        configureWebView(
+            webView = webView,
+            account = account,
+            desktopMode = false,
+            tracking = null,
+            policy = SinglePostPolicy(sourceUrl),
+            onPageStarted = { progress = 0 },
+            onPageFinished = {
+                progress = 100
+                injectCleanView(webView)
+            },
+            onBlocked = {
+                Toast.makeText(context, R.string.navigation_blocked, Toast.LENGTH_SHORT).show()
+            },
+            onError = { error = it },
+            onProgress = { progress = it },
+        )
+        onDispose {
+            (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+            webView.stopLoading()
+            webView.destroy()
+        }
+    }
+
+    LaunchedEffect(webView) {
+        if (!SessionManager.profilesSupported() && account != null) {
+            SessionManager.restoreFallback(context, account)
+        }
+        webView.loadAfterLayout(startUrl)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        ScreenTopBar(
+            title = if (network != null) {
+                networkDisplayName(network) + " · " + stringResource(R.string.single_post_mode)
+            } else {
+                stringResource(R.string.single_post_mode)
+            },
+            onBack = onClose,
+        )
+        Surface(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)) {
+            Text(
+                text = stringResource(R.string.interact_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+        }
+        if (progress in 1..99) {
+            LinearProgressIndicator(
+                progress = { progress / 100f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp),
+            )
+        }
+        if (error != null) {
+            Surface(color = MaterialTheme.colorScheme.errorContainer) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.network_unavailable),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { webView.reload() }) {
+                        Text(stringResource(R.string.retry))
+                    }
+                }
+            }
+        }
+        AndroidView(
+            factory = { webView },
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        )
+    }
+}
