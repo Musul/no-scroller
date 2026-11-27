@@ -4,10 +4,10 @@ Android app for **intentional social media use**: the home screen has no feed, e
 
 **APK:** [GitHub Releases](https://github.com/Musul/no-scroller/releases/latest)  
 **Package:** `com.noscroller.app`  
-**Version:** 1.1.0  
+**Version:** 1.2.0  
 **Min Android:** 8.0 (API 26)  
 **Target:** Android 16 (API 36)  
-**SHA-256:** `15B75BF893162ADF5D0557061A316DCC10C675410FC3210578FAF466FFC06999`
+**SHA-256:** `EC8479F768FB30F7BAE0A609FB93EECCDD2B2295BCBBC89E4E6FAB4DCBA7F20C`
 
 > The APK is signed with the Android debug key so it is installable as a personal sideload. If you later install a build signed with a different key, uninstall the old one first.
 
@@ -15,15 +15,26 @@ Android app for **intentional social media use**: the home screen has no feed, e
 
 ## Install
 
-1. Download `NoScroller-1.1.0.apk` from [Releases](https://github.com/Musul/no-scroller/releases/latest).
+1. Download `NoScroller-1.2.0.apk` from [Releases](https://github.com/Musul/no-scroller/releases/latest).
 2. Allow installing unknown apps for the file manager/browser you use.
 3. Install it.
 
 Or with ADB:
 
 ```powershell
-adb install -r NoScroller-1.1.0.apk
+adb install -r NoScroller-1.2.0.apk
 ```
+
+### What changed in 1.2.0
+
+- **Instagram login diagnostics and recovery.** When Instagram rejects a sign-in and returns `/?e=...` (for example `1348020`) or a security checkpoint, the login screen now explains that the rejection comes from Instagram, not from No-Scroller, and offers **Open in browser**, **Clear session & retry** and **Retry**.
+- **Accounts now have a “Clear session” action** in the account menu, separate from deleting the account. It removes the profile cookies and web storage, then lets you sign in again.
+- **You can update the saved login** for an existing account from the account menu, without deleting and re-adding the account. Useful when the password changed.
+- **The WebView now identifies as regular mobile Chrome**, not “Android WebView”, in both the User-Agent string and the `navigator.userAgentData` client hints. Meta properties can see the old `Android WebView` brand in client hints even when the legacy User-Agent was already cleaned.
+- **Third-party cookies are configured through the account’s WebView profile**, not the process-wide default cookie manager. This is the correct instance when AndroidX WebKit multi-profile is active.
+- The desktop UA now uses the WebView’s real Chrome major version instead of a hard-coded Chrome 131 string.
+
+> **Important:** Instagram can reject a login server-side with error `1348020` even in a normal Chrome/Edge session. When that happens, no WebView setting can complete the login. Wait a few hours, switch networks, or finish Instagram’s security check in a real browser; the app now tells you when this is the case instead of looping silently.
 
 ### What changed in 1.1.0
 
@@ -125,14 +136,15 @@ YouTube links are intentionally not handled; they open in YouTube as requested.
 
 ## Platform limits you should know
 
-1. **Facebook and Instagram may still block embedded logins on some accounts/versions.** The blank X/TikTok screen bug is fixed in 1.1.0, but Meta can present a login wall or an app redirect.  
+1. **Facebook and Instagram may still block embedded logins on some accounts/versions.** The blank X/TikTok screen bug is fixed in 1.1.0, but Meta can present a login wall, an app redirect or an auth-platform error.  
+   - If Instagram returns `/?e=1348020` (or another `e=` code) after the CAPTCHA, the rejection is server-side. It can happen in normal Chrome/Edge too; the app detects it and shows a banner with recovery actions.
    - Try **Desktop mode** in the login screen first.
    - Make sure Android System WebView is updated.
-   - If Meta insists on its native app, that account may not be log-in-able inside an embedded browser on that WebView version.
+   - If the same account also fails in Chrome, wait a few hours, switch networks, or complete Instagram’s security check in the real browser before retrying. A WebView setting cannot bypass a server-side account block.
 2. **Extractors are best-effort.** TikTok’s page format can change; X relies partly on public resolvers; Instagram/Facebook may need a session. The app always falls back to a single-post clean view instead of the feed.
 3. **Multi-account isolation** needs AndroidX WebKit multi-profile support (modern WebView). Without it, the app warns you and uses cookie snapshots, which can make sessions interfere.
 4. **The release APK is debug-key signed**, suitable for personal sideloading. It is not a Play Store release.
-5. **Not tested on a physical Pixel 6.** It was built and smoke-tested on an **Android 17 (API 37) x86_64 emulator with WebView 145**, plus an Android 13 emulator for old-WebView behavior. The current Android System WebView release is **159.x** (November 2026); the app uses the system WebView, not a bundled one.
+5. **Tested on a physical Pixel 9a (Android 17, WebView 158.x)** and on emulators (Android 17/API 37 and Android 13 for old-WebView behavior). The current Android System WebView release is **159.x** (November 2026); the app uses the system WebView, not a bundled one.
 6. **Platform terms of service** may prohibit automated extraction or embedding. This is a personal-use tool; you are responsible for how you use it.
 7. **YouTube is not supported by design.**
 

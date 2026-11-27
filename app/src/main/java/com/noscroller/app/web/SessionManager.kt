@@ -78,6 +78,44 @@ object SessionManager {
         }
     }
 
+    /**
+     * Clears cookies and web storage without deleting the profile. This can be
+     * called while the login WebView is still alive, which makes it safe for a
+     * "clear session and retry" action.
+     */
+    suspend fun clearSession(account: Account) = withContext(Dispatchers.Main.immediate) {
+        if (profilesSupported()) {
+            runCatching {
+                val profile = ProfileStore.getInstance()
+                    .getOrCreateProfile(profileName(account.id))
+                profile.cookieManager.removeAllCookies(null)
+                runCatching { profile.webStorage.deleteAllData() }
+                delay(80)
+                profile.cookieManager.flush()
+            }
+        } else {
+            val manager = CookieManager.getInstance()
+            val urls = buildList {
+                add(account.network.cookieUrl)
+                account.network.hosts.forEach { host ->
+                    add("https://$host")
+                    add("https://www.$host")
+                    add("https://m.$host")
+                }
+            }.distinct()
+            urls.forEach { url ->
+                runCatching { manager.getCookie(url) }.getOrNull()
+                    ?.split(';')
+                    ?.map { it.substringBefore('=').trim() }
+                    ?.filter { it.isNotBlank() }
+                    ?.forEach { name ->
+                        runCatching { manager.setCookie(url, "$name=; Max-Age=0; path=/") }
+                    }
+            }
+            runCatching { manager.flush() }
+        }
+    }
+
     suspend fun clearAllProfiles(accounts: List<Account>) {
         accounts.forEach { clearProfile(it) }
         if (!profilesSupported()) {

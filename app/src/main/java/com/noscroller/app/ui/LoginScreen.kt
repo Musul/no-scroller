@@ -1,5 +1,7 @@
 package com.noscroller.app.ui
 
+import android.content.Intent
+import android.net.Uri
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -37,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -69,6 +72,7 @@ fun LoginScreen(
     var progress by remember { mutableIntStateOf(0) }
     var errorText by remember { mutableStateOf<String?>(null) }
     var showNoSessionDialog by remember { mutableStateOf(false) }
+    var authErrorCode by remember { mutableStateOf<String?>(null) }
 
     val credentials = remember(account.id) { vm.getCredentials(account.id) }
     val webView = remember(desktopMode) {
@@ -92,13 +96,19 @@ fun LoginScreen(
             desktopMode = desktopMode,
             tracking = null,
             policy = AllowAllPolicy,
-            onPageStarted = {
+            onPageStarted = { url ->
                 loading = true
                 errorText = null
+                if (account.network == SocialNetwork.INSTAGRAM) {
+                    authErrorCode = instagramAuthErrorCode(url)
+                }
             },
-            onPageFinished = {
+            onPageFinished = { url ->
                 loading = false
                 progress = 100
+                if (account.network == SocialNetwork.INSTAGRAM) {
+                    authErrorCode = instagramAuthErrorCode(url)
+                }
                 if (account.network == SocialNetwork.TIKTOK) {
                     dismissTikTokAppPrompt(webView)
                 }
@@ -188,6 +198,86 @@ fun LoginScreen(
                     )
                     TextButton(onClick = { webView.reload() }) {
                         Text(stringResource(R.string.retry))
+                    }
+                }
+            }
+        }
+
+        if (account.network == SocialNetwork.INSTAGRAM) {
+            authErrorCode?.let { code ->
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(0.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.instagram_login_blocked_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Text(
+                            text = stringResource(R.string.instagram_login_blocked_body, code),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            TextButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(
+                                                Intent.ACTION_VIEW,
+                                                Uri.parse("https://www.instagram.com/"),
+                                            )
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.open_in_browser),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        SessionManager.clearSession(account)
+                                        authErrorCode = null
+                                        webView.clearCache(true)
+                                        webView.clearFormData()
+                                        webView.clearHistory()
+                                        webView.loadUrl(initialUrl)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.clear_session_retry),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    authErrorCode = null
+                                    webView.reload()
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.retry),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -287,4 +377,13 @@ fun LoginScreen(
             },
         )
     }
+}
+
+private fun instagramAuthErrorCode(url: String): String? {
+    val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return null
+    val host = uri.host?.lowercase().orEmpty()
+    if (host != "instagram.com" && !host.endsWith(".instagram.com")) return null
+    val path = uri.path.orEmpty()
+    if (path.startsWith("/challenge")) return "challenge"
+    return uri.getQueryParameter("e")?.takeIf { it.isNotBlank() }
 }

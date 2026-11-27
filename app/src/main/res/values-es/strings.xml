@@ -73,6 +73,15 @@
     <string name="credentials_not_filled">No se encontraron los campos de acceso. Rellénalos a mano.</string>
     <string name="no_saved_credentials">No hay datos guardados para esta cuenta.</string>
     <string name="session_isolation_warning">El WebView de este dispositivo no admite perfiles aislados. Las sesiones entre cuentas podrían interferir.</string>
+    <string name="instagram_login_blocked_title">Instagram rechazó el inicio de sesión</string>
+    <string name="instagram_login_blocked_body">Instagram devolvió el error %1$s. Normalmente es una comprobación de seguridad de Instagram, no un fallo de No-Scroller. Completa la comprobación en instagram.com desde Chrome, espera unas horas o borra la sesión y vuelve a intentarlo.</string>
+    <string name="open_in_browser">Abrir en el navegador</string>
+    <string name="clear_session_retry">Borrar sesión y reintentar</string>
+    <string name="clear_session">Borrar sesión</string>
+    <string name="session_cleared">Sesión borrada</string>
+    <string name="update_saved_login">Actualizar acceso guardado</string>
+    <string name="credentials_saved">Acceso guardado actualizado</string>
+    <string name="credentials_not_saved">No se pudieron guardar los datos</string>
 
     <string name="timer">Temporizador</string>
     <string name="timer_running">Contando</string>

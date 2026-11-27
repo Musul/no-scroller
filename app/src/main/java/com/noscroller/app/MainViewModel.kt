@@ -226,6 +226,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun clearSession(account: Account) {
+        viewModelScope.launch {
+            SessionManager.clearSession(account)
+            cookieSnapshots.clear(account)
+            repository.updateAccount(account.id) { it.copy(loggedIn = false) }
+            emitMessage(R.string.session_cleared)
+        }
+    }
+
     fun ensureLoggedIn(account: Account) {
         if (account.loggedIn) return
         viewModelScope.launch {

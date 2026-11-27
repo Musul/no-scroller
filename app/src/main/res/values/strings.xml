@@ -74,6 +74,15 @@
     <string name="credentials_not_filled">Could not find the login fields. Fill them manually.</string>
     <string name="no_saved_credentials">No saved credentials for this account.</string>
     <string name="session_isolation_warning">This device’s WebView does not support isolated profiles. Sessions between accounts may interfere.</string>
+    <string name="instagram_login_blocked_title">Instagram rejected the sign-in</string>
+    <string name="instagram_login_blocked_body">Instagram returned error %1$s. This is usually an account security check on Instagram’s side, not a No-Scroller bug. Complete the check at instagram.com in Chrome, wait a few hours, or clear the session and try again.</string>
+    <string name="open_in_browser">Open in browser</string>
+    <string name="clear_session_retry">Clear session &amp; retry</string>
+    <string name="clear_session">Clear session</string>
+    <string name="session_cleared">Session cleared</string>
+    <string name="update_saved_login">Update saved login</string>
+    <string name="credentials_saved">Saved login updated</string>
+    <string name="credentials_not_saved">Could not save the credentials</string>
 
     <string name="timer">Timer</string>
     <string name="timer_running">Counting</string>

@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.noscroller.app.MainViewModel
 import com.noscroller.app.R
 import com.noscroller.app.data.Account
+import com.noscroller.app.data.SavedCredentials
 import com.noscroller.app.data.SocialNetwork
 import com.noscroller.app.web.SessionManager
 import kotlinx.coroutines.launch
@@ -65,6 +66,7 @@ fun AccountsScreen(
     val scope = rememberCoroutineScope()
     var showAdd by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<Account?>(null) }
+    var credentialsTarget by remember { mutableStateOf<Account?>(null) }
 
     Column(
         modifier = Modifier
@@ -132,6 +134,10 @@ fun AccountsScreen(
                     onOpen = { onOpen(account) },
                     onLogin = { onLogin(account) },
                     onSetDefault = { vm.setDefaultAccount(account) },
+                    onEditCredentials = { credentialsTarget = account },
+                    onClearSession = {
+                        scope.launch { vm.clearSession(account) }
+                    },
                     onDelete = { deleteTarget = account },
                 )
             }
@@ -199,6 +205,76 @@ fun AccountsScreen(
             },
         )
     }
+
+    credentialsTarget?.let { target ->
+        EditCredentialsDialog(
+            account = target,
+            initial = vm.getCredentials(target.id),
+            onDismiss = { credentialsTarget = null },
+            onConfirm = { username, password ->
+                val saved = vm.saveCredentials(target.id, username, password)
+                credentialsTarget = null
+                vm.emitMessage(
+                    if (saved) R.string.credentials_saved else R.string.credentials_not_saved,
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun EditCredentialsDialog(
+    account: Account,
+    initial: SavedCredentials?,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit,
+) {
+    var username by remember(account.id) { mutableStateOf(initial?.username.orEmpty()) }
+    var password by remember(account.id) { mutableStateOf(initial?.password.orEmpty()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.update_saved_login) + " · " + account.label) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text(stringResource(R.string.username_optional)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text(stringResource(R.string.password_optional)) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = stringResource(R.string.save_password_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(username, password) },
+                enabled = username.isNotBlank() || password.isNotBlank(),
+            ) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
 }
 
 @Composable
@@ -207,6 +283,8 @@ private fun AccountCard(
     onOpen: () -> Unit,
     onLogin: () -> Unit,
     onSetDefault: () -> Unit,
+    onEditCredentials: () -> Unit,
+    onClearSession: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -263,6 +341,20 @@ private fun AccountCard(
                                 },
                             )
                         }
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.update_saved_login)) },
+                            onClick = {
+                                menuOpen = false
+                                onEditCredentials()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.clear_session)) },
+                            onClick = {
+                                menuOpen = false
+                                onClearSession()
+                            },
+                        )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.delete)) },
                             onClick = {

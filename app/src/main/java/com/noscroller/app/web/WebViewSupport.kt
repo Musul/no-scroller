@@ -11,7 +11,6 @@ import android.os.Message
 import android.util.Log
 import android.view.Gravity
 import android.view.ViewGroup
-import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import android.webkit.SslErrorHandler
@@ -27,6 +26,7 @@ import androidx.core.view.doOnLayout
 import androidx.webkit.UserAgentMetadata
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import com.noscroller.app.BuildConfig
 import com.noscroller.app.data.Account
 import com.noscroller.app.data.SavedCredentials
 import com.noscroller.app.data.SocialNetwork
@@ -164,8 +164,16 @@ fun configureWebView(
     webView.setBackgroundColor(Color.TRANSPARENT)
     webView.isHorizontalScrollBarEnabled = false
     webView.overScrollMode = android.view.View.OVER_SCROLL_NEVER
-    CookieManager.getInstance().setAcceptCookie(true)
-    CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+    val cookieManager = SessionManager.cookieManager(account)
+    cookieManager.setAcceptCookie(true)
+    cookieManager.setAcceptThirdPartyCookies(webView, true)
+    if (BuildConfig.DEBUG) {
+        Log.d(
+            "NoScroller",
+            "WebView cookies: profile=${SessionManager.profilesSupported()} " +
+                "3pc=${cookieManager.acceptThirdPartyCookies(webView)}",
+        )
+    }
 
     if (tracking != null) {
         webView.addJavascriptInterface(
@@ -356,7 +364,9 @@ private class SocialChromeClient(
         settings.loadWithOverviewMode = true
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         applyChromeIdentity(settings, desktopMode)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(target, true)
+        val cookieManager = SessionManager.cookieManager(account)
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(target, true)
         target.setBackgroundColor(Color.BLACK)
     }
 }
@@ -428,15 +438,23 @@ private fun applyChromeIdentity(settings: WebSettings, desktopMode: Boolean) {
                 .setFullVersion(fullVersion)
                 .setPlatform("Android")
                 .setPlatformVersion(androidVersion)
-                .setArchitecture(Build.SUPPORTED_ABIS.firstOrNull().orEmpty())
+                .setArchitecture(chromeArchitecture())
                 .setModel(Build.MODEL.orEmpty())
                 .setMobile(true)
-                .setBitness(0)
+                .setBitness(if (Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()) 64 else 32)
                 .setWow64(false)
                 .build()
         }
         WebSettingsCompat.setUserAgentMetadata(settings, metadata)
     }
+}
+
+private fun chromeArchitecture(): String = when {
+    Build.SUPPORTED_ABIS.any { it == "arm64-v8a" } -> "arm64"
+    Build.SUPPORTED_ABIS.any { it == "armeabi-v7a" } -> "arm"
+    Build.SUPPORTED_ABIS.any { it == "x86_64" } -> "x86"
+    Build.SUPPORTED_ABIS.any { it == "x86" } -> "x86"
+    else -> ""
 }
 
 private fun webViewChromeVersion(settings: WebSettings): String {
