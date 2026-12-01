@@ -2,6 +2,7 @@ package com.noscroller.app
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.time.LocalDate
 
@@ -106,15 +108,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val updateState: StateFlow<UpdateState> = _updateState.asStateFlow()
 
     private var lastIntentSignature: String? = null
+    private var pendingExternalLink: PendingExternalLink? = null
+
+    private data class PendingExternalLink(val url: String, val source: String)
 
     init {
         viewModelScope.launch {
             val initialSettings = repository.settings.first()
-            repository.accounts.first()
+            val initialAccounts = repository.accounts.first()
             repository.links.first()
             repository.usage.first()
             _locked.value = initialSettings.hasPin() && initialSettings.appLock
+            // The eager accounts StateFlow can lag behind the disk snapshot.
+            // Give it a moment before routing a link that needs an account.
+            if (initialAccounts.isNotEmpty()) {
+                withTimeoutOrNull(1_500) {
+                    accounts.first { it.isNotEmpty() }
+                }
+            }
             _dataReady.value = true
+            pendingExternalLink?.let { link ->
+                pendingExternalLink = null
+                routeExternalLinkNow(link.url, link.source)
+            }
             if (initialSettings.autoUpdate) checkForUpdates(manual = false)
         }
     }
@@ -170,13 +186,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return external
     }
 
-    fun launchBrowser(network: SocialNetwork, url: String? = null) {
+    fun launchBrowser(
+        network: SocialNetwork,
+        url: String? = null,
+        external: Boolean = false,
+    ) {
         val account = accountFor(network)
         if (account == null) {
+            // No session for this network: send the user to Accounts. The
+            // external flag is not kept, so a later internal browser visit
+            // does not accidentally close the app.
+            _externalLaunch.value = false
             emitMessage(R.string.no_accounts)
             _pendingBrowser.value = BrowserLaunch(network, null, url)
             return
         }
+        _externalLaunch.value = external
         _activeBrowserUrl.value = url
         _pendingBrowser.value = BrowserLaunch(network, account.id, url)
     }
@@ -513,6 +538,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Links received from other apps go straight to the timed browser, where
+     * the real social site renders natively (comments, carousels, login walls
+     * and all). The clean single-post viewer remains available for links the
+     * user pastes or opens from the in-app inbox.
+     */
+    private fun routeExternalLink(rawUrl: String, source: String) {
+        if (!_dataReady.value) {
+            pendingExternalLink = PendingExternalLink(rawUrl, source)
+            return
+        }
+        routeExternalLinkNow(rawUrl, source)
+    }
+
+    private fun routeExternalLinkNow(rawUrl: String, source: String) {
+        val parsed = LinkParser.parse(rawUrl)
+        if (parsed == null) {
+            emitMessage(R.string.invalid_link)
+            return
+        }
+        viewModelScope.launch {
+            repository.addLink(
+                SavedLink(
+                    url = parsed.url,
+                    network = parsed.network,
+                    source = source,
+                )
+            )
+        }
+        val network = parsed.network
+        if (network != null) {
+            launchBrowser(network, parsed.url, external = true)
+        } else {
+            // Non-social links have no network timer. Keep the system browser.
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(parsed.url))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching {
+                getApplication<Application>().startActivity(intent)
+            }.onFailure {
+                emitMessage(R.string.invalid_link)
+            }
+        }
+    }
+
     fun handleIntent(intent: Intent?) {
         if (intent == null) return
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -526,7 +595,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (url.isNullOrBlank()) {
                     emitMessage(R.string.invalid_link)
                 } else {
-                    openViewer(url, source = "received", external = true)
+                    routeExternalLink(url, source = "received")
                 }
             }
             Intent.ACTION_SEND -> {
@@ -534,7 +603,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (url.isNullOrBlank()) {
                     emitMessage(R.string.no_url_found)
                 } else {
-                    openViewer(url, source = "shared", external = true)
+                    routeExternalLink(url, source = "shared")
                 }
             }
         }

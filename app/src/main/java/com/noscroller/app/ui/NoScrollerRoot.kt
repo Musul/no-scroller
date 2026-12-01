@@ -207,7 +207,16 @@ fun NoScrollerRoot(
                     network = network,
                     accountId = accountId,
                     vm = vm,
-                    onBack = { navController.popBackStack() },
+                    onBack = {
+                        if (vm.consumeExternalLaunch()) {
+                            // A link that arrived from WhatsApp/browser/share
+                            // sheet should return there when the timed browser
+                            // is closed.
+                            onExitApp()
+                        } else {
+                            navController.popBackStack()
+                        }
+                    },
                     onSwitchAccount = { account ->
                         navController.navigate("browser/${network.key}/${account.id}") {
                             popUpTo(entry.destination.id) { inclusive = true }

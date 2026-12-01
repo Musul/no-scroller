@@ -1082,19 +1082,40 @@ private const val VIDEO_FULLSCREEN_BUTTONS_JS = """
     } catch (e) {}
   }
 
+  function cleanup() {
+    // Feeds replace video nodes as they are recycled. Remove buttons whose
+    // video is no longer in the document, otherwise they stay fixed on the
+    // screen and pile up at the top.
+    buttons.forEach(function(button, video) {
+      if (!video || !video.isConnected || !document.documentElement.contains(video)) {
+        button.remove();
+        buttons.delete(video);
+      }
+    });
+  }
+
   function placeAll() {
+    cleanup();
     document.querySelectorAll('video').forEach(function(video) {
       var button = buttons.get(video);
       if (!button) return;
       var rect = video.getBoundingClientRect();
-      if (rect.width < 80 || rect.height < 80 ||
-          rect.bottom < 0 || rect.top > window.innerHeight) {
+      var visibleTop = Math.max(0, rect.top);
+      var visibleBottom = Math.min(window.innerHeight, rect.bottom);
+      var visibleHeight = visibleBottom - visibleTop;
+      var horizontallyVisible = rect.right > 60 && rect.left < window.innerWidth - 60;
+      // Only show the button while the top of the video is on screen. Once
+      // the post scrolls up, the button goes with it instead of sticking to
+      // the status bar.
+      var topVisible = rect.top >= 0 && rect.top <= window.innerHeight - 60;
+      if (rect.width < 80 || visibleHeight < 80 ||
+          !horizontallyVisible || !topVisible) {
         button.style.display = 'none';
         return;
       }
       button.style.display = 'flex';
       button.style.left = Math.max(8, rect.left + rect.width - 46) + 'px';
-      button.style.top = Math.max(8, rect.top + 8) + 'px';
+      button.style.top = (rect.top + 8) + 'px';
     });
   }
 
@@ -1120,6 +1141,7 @@ private const val VIDEO_FULLSCREEN_BUTTONS_JS = """
   }
 
   function scan() {
+    cleanup();
     document.querySelectorAll('video').forEach(add);
   }
 

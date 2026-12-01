@@ -4,10 +4,10 @@ Android app for **intentional social media use**: the home screen has no feed, e
 
 **APK:** [GitHub Releases](https://github.com/Musul/no-scroller/releases/latest)  
 **Package:** `com.noscroller.app`  
-**Version:** 1.6.0  
+**Version:** 1.6.1  
 **Min Android:** 8.0 (API 26)  
 **Target:** Android 16 (API 36)  
-**SHA-256:** `9E660BD912819C0C39CE7A4DF7892E1532F92C505F5F546343827B3EFAD97063`
+**SHA-256:** `16427DBFDE0526D8B528A62E6EE9E2634D4EC4C8B15877D25C8B1102F1C4D9B3`
 
 > The APK is signed with the Android debug key so it is installable as a personal sideload. If you later install a build signed with a different key, uninstall the old one first.
 
@@ -15,15 +15,22 @@ Android app for **intentional social media use**: the home screen has no feed, e
 
 ## Install
 
-1. Download `NoScroller-1.6.0.apk` from [Releases](https://github.com/Musul/no-scroller/releases/latest).
+1. Download `NoScroller-1.6.1.apk` from [Releases](https://github.com/Musul/no-scroller/releases/latest).
 2. Allow installing unknown apps for the file manager/browser you use.
 3. Install it.
 
 Or with ADB:
 
 ```powershell
-adb install -r NoScroller-1.6.0.apk
+adb install -r NoScroller-1.6.1.apk
 ```
+
+### What changed in 1.6.1
+
+- **Shared links open in the timed browser.** Links received from WhatsApp, the browser or the share sheet now go straight to that network’s timed browser instead of the clean single-post viewer. The real site renders comments, carousels, login walls and everything else; the daily timer still applies.
+- **The clean viewer is now in-app only.** Links pasted or opened from the saved-links inbox still use the clean single-post view. The external link flow no longer depends on embeds or extractors.
+- **Fullscreen buttons fixed.** The ⛶ buttons in the timed browser now scroll away with their video instead of sticking to the top, and buttons for recycled/removed videos are cleaned up so they no longer overlap.
+- **Trade-off:** shared links now count against the daily budget and can show the feed. Non-social links still open in the system browser. Hard limits still apply.
 
 ### What changed in 1.6.0
 
