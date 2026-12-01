@@ -2,6 +2,7 @@ package com.noscroller.app.ui
 
 import android.app.Activity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,11 +57,16 @@ fun ImmersiveMode(enabled: Boolean) {
     val view = LocalView.current
     val context = LocalContext.current
     val activity = context as? Activity
-    DisposableEffect(enabled, view, activity) {
+    val darkTheme = isSystemInDarkTheme()
+    DisposableEffect(enabled, view, activity, darkTheme) {
         val controller = activity?.let { WindowCompat.getInsetsController(it.window, view) }
         if (controller != null) {
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            // Keep the system bar icons readable after leaving immersive mode
+            // and after a light/dark theme change.
+            controller.isAppearanceLightStatusBars = !darkTheme
+            controller.isAppearanceLightNavigationBars = !darkTheme
             if (enabled) {
                 controller.hide(WindowInsetsCompat.Type.systemBars())
             } else {
@@ -137,7 +143,8 @@ fun ScreenTopBar(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
     ) {
         Row(
             modifier = Modifier

@@ -4,10 +4,10 @@ Android app for **intentional social media use**: the home screen has no feed, e
 
 **APK:** [GitHub Releases](https://github.com/Musul/no-scroller/releases/latest)  
 **Package:** `com.noscroller.app`  
-**Version:** 1.5.0  
+**Version:** 1.5.1  
 **Min Android:** 8.0 (API 26)  
 **Target:** Android 16 (API 36)  
-**SHA-256:** `830F1AFF823FE35466C1ABB0F90FDC16754EA6E7C28A775D2D94C4826C6CC5E9`
+**SHA-256:** `2A75420D0AA23DA0AD9C013959E3BD356C0309483AD5AEE66F0863AA892C0468`
 
 > The APK is signed with the Android debug key so it is installable as a personal sideload. If you later install a build signed with a different key, uninstall the old one first.
 
@@ -15,15 +15,22 @@ Android app for **intentional social media use**: the home screen has no feed, e
 
 ## Install
 
-1. Download `NoScroller-1.5.0.apk` from [Releases](https://github.com/Musul/no-scroller/releases/latest).
+1. Download `NoScroller-1.5.1.apk` from [Releases](https://github.com/Musul/no-scroller/releases/latest).
 2. Allow installing unknown apps for the file manager/browser you use.
 3. Install it.
 
 Or with ADB:
 
 ```powershell
-adb install -r NoScroller-1.5.0.apk
+adb install -r NoScroller-1.5.1.apk
 ```
+
+### What changed in 1.5.1
+
+- **The single-post top bar is readable again.** It now has a solid background and an explicit content color, so the back arrow, title and three-dot menu no longer disappear into a transparent/black bar.
+- **The top bar clears the Android status bar.** In post mode and in immersive media mode the controls respect the status-bar area, so they no longer sit under the notification header.
+- System status and navigation bar icons are restored with the correct light/dark appearance after leaving full screen.
+- This release also repairs the cases where the bar appeared black on a black post/video.
 
 ### What changed in 1.5.0
 
