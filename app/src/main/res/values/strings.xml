@@ -138,7 +138,7 @@
     <string name="idle_timeout_desc">No scroll, tap or playing video for this long pauses the counter. Link viewing is exempt.</string>
     <string name="seconds_value">%1$d s</string>
     <string name="privacy">Privacy</string>
-    <string name="privacy_desc">Everything stays on this phone. No analytics, no account servers, no telemetry.</string>
+    <string name="privacy_desc">Everything stays on this phone. No analytics, no account servers, no telemetry. Update checks only contact GitHub Releases.</string>
     <string name="link_handling">Link handling</string>
     <string name="link_handling_desc">Allow No-Scroller to open Instagram, Facebook, TikTok and X links. On Android 12 and newer, enable it in system settings.</string>
     <string name="open_settings">Open system settings</string>
@@ -217,4 +217,32 @@
     <string name="fill_video">Fill video</string>
     <string name="post_details">Post details</string>
     <string name="opening_timed_browser">Could not load the video. Opening the post in the timed browser.</string>
+    <string name="view_comments">View comments</string>
+    <string name="open_original_post">Open original post</string>
+    <string name="carousel_hint">Swipe to see all %1$d images.</string>
+    <string name="no_app_for_link">No app can open this link.</string>
+    <string name="comments_need_login">Sign in again to see comments. Showing the post only.</string>
+
+    <string name="updates">Updates</string>
+    <string name="updates_desc">Automatically checks GitHub Releases for a newer No-Scroller build.</string>
+    <string name="auto_updates">Automatic updates</string>
+    <string name="auto_updates_desc">Check on launch, download the new APK and let Android ask you to confirm the install.</string>
+    <string name="check_updates">Check now</string>
+    <string name="update_available">A new version is available.</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_downloading">Downloading update… %1$d%%</string>
+    <string name="update_ready_status">Update %1$s is ready to install.</string>
+    <string name="update_up_to_date">You are on the latest version.</string>
+    <string name="update_ready_title">Update ready</string>
+    <string name="update_ready_body">No-Scroller %1$s has been downloaded. Android will ask you to confirm the install.</string>
+    <string name="update_install">Install update</string>
+    <string name="later">Later</string>
+    <string name="update_check_failed">Could not check for updates.</string>
+    <string name="update_download_failed">Could not download the update.</string>
+    <string name="update_signature_mismatch">This update is signed with a different key, so Android cannot install it over the current app. Download it from GitHub and install it manually.</string>
+    <string name="update_invalid_apk">The downloaded file is not a valid APK.</string>
+    <string name="update_older_apk">This release APK is not newer than the installed build (its version code was not increased).</string>
+    <string name="update_no_installer">No app can install packages on this device.</string>
+    <string name="update_allow_installs">Allow No-Scroller to install unknown apps, then tap Install update again.</string>
+    <string name="open_release_page">Open release page</string>
 </resources>

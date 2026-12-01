@@ -81,6 +81,7 @@ data class AppSettings(
     val pinHash: String? = null,
     val appLock: Boolean = false,
     val onboardingDismissed: Boolean = false,
+    val autoUpdate: Boolean = true,
 ) {
     fun limitFor(network: SocialNetwork): Int = (limits[network.key] ?: 20).coerceIn(1, 240)
 

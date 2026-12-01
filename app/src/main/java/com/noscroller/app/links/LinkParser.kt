@@ -72,7 +72,9 @@ object LinkParser {
                     (host == "ig.me" && path.length > 1)
             SocialNetwork.FACEBOOK ->
                 host == "fb.watch" || path.contains("/reel/") || path.contains("/videos/") ||
-                    path.contains("/watch") || path.contains("/share/v/")
+                    path.contains("/watch") || path.contains("/share/v/") ||
+                    path.contains("/share/p/") || path.contains("/photo") ||
+                    path.contains("/photos/") || path.contains("/permalink.php")
         }
     }
 

@@ -75,7 +75,6 @@ class LinkResolver(
             SocialNetwork.TIKTOK -> resolveTikTok(url)
             SocialNetwork.INSTAGRAM -> resolveInstagram(url)
             SocialNetwork.FACEBOOK -> resolveFacebook(url)
-            null -> LinkResolution.Unsupported(url, null, "unsupported_host")
         }
     }
 
@@ -288,10 +287,10 @@ class LinkResolver(
     private suspend fun resolveTikTok(url: String): LinkResolution {
         val videoId = Regex("/video/(\\d+)").find(url)?.groupValues?.getOrNull(1)
             ?: Regex("(\\d{15,25})").find(url)?.groupValues?.getOrNull(1)
-        val postUrl = if (videoId != null && !url.contains("/video/")) {
-            "https://www.tiktok.com/video/$videoId"
-        } else {
-            url
+        val postUrl = when {
+            videoId == null -> url
+            url.contains("/video/") || url.contains("/photo/") -> url
+            else -> "https://www.tiktok.com/video/$videoId"
         }
         val embed = videoId?.let { "https://www.tiktok.com/embed/v2/$it?lang=en" }
         val page = fetchPage(postUrl, SocialNetwork.TIKTOK, sendCookies = true)
@@ -452,6 +451,9 @@ class LinkResolver(
     private suspend fun resolveFacebook(url: String): LinkResolution {
         val page = fetchPage(url, SocialNetwork.FACEBOOK, sendCookies = true)
             ?: return facebookWebFallback(url, null)
+        // Share links (facebook.com/share/v/…) redirect to the canonical post.
+        // Keep the canonical URL so the single-post policy can recognise it.
+        val postUrl = canonicalFacebookUrl(url, page.finalUrl)
         val doc = Jsoup.parse(page.html, page.finalUrl)
         val title = metaContent(doc, "og:title")
         val description = metaContent(doc, "og:description")
@@ -489,28 +491,41 @@ class LinkResolver(
 
         if (videoUrl != null) {
             return LinkResolution.Video(
-                sourceUrl = url,
+                sourceUrl = postUrl,
                 mediaUrl = videoUrl,
                 network = SocialNetwork.FACEBOOK,
                 title = title,
                 author = title?.substringBefore(" | "),
                 thumbnail = metaImage?.let(::normalizeMediaUrl),
                 headers = mediaHeaders(SocialNetwork.FACEBOOK, videoUrl),
-                embedUrl = facebookPluginUrl(url),
+                embedUrl = facebookPluginUrl(postUrl),
             )
         }
         if (metaImage != null && looksLikeImage(metaImage)) {
             return LinkResolution.Post(
-                sourceUrl = url,
+                sourceUrl = postUrl,
                 network = SocialNetwork.FACEBOOK,
                 title = title,
                 text = description,
                 author = null,
                 images = listOf(normalizeMediaUrl(metaImage)),
-                embedUrl = facebookPluginUrl(url),
+                embedUrl = facebookPluginUrl(postUrl),
             )
         }
-        return facebookWebFallback(url, title)
+        return facebookWebFallback(postUrl, title)
+    }
+
+    private fun canonicalFacebookUrl(original: String, finalUrl: String): String {
+        val clean = finalUrl.substringBefore('#')
+        val looksLikePost = clean.contains("/reel/") ||
+            clean.contains("/videos/") ||
+            clean.contains("/watch") ||
+            clean.contains("/share/") ||
+            clean.contains("/photo") ||
+            clean.contains("/photos/") ||
+            clean.contains("/permalink.php") ||
+            clean.contains("fb.watch")
+        return if (looksLikePost) clean else original
     }
 
     private fun facebookWebFallback(url: String, title: String?): LinkResolution {
@@ -540,11 +555,13 @@ class LinkResolver(
         val page = fetchPage(url, network, sendCookies = true, readBody = true) ?: return null
         if (page.finalUrl != url) return page.finalUrl
         val doc = runCatching { Jsoup.parse(page.html, page.finalUrl) }.getOrNull() ?: return null
+        // Only trust an explicit canonical/og:url. A bare regex over the HTML
+        // picks the first asset (favicon, icon, CDN image) on profile pages
+        // and would send the timed browser to a random .webp instead.
         return doc.selectFirst("meta[property=og:url]")?.attr("content")
             ?.takeIf { it.startsWith("http") }
             ?: doc.selectFirst("link[rel=canonical]")?.attr("href")
                 ?.takeIf { it.startsWith("http") }
-            ?: Regex("""https?://[^\s"'<>]+""").find(page.html)?.value
     }
 
     private fun isShortLink(url: String): Boolean {

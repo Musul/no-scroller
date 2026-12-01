@@ -29,6 +29,9 @@ class LinkParserTest {
         assertTrue(LinkParser.isSinglePost("https://www.tiktok.com/@user/video/7412345678901234567"))
         assertTrue(LinkParser.isSinglePost("https://www.instagram.com/reel/AbC_123/"))
         assertTrue(LinkParser.isSinglePost("https://www.facebook.com/reel/123456789"))
+        assertTrue(LinkParser.isSinglePost("https://www.facebook.com/photo/?fbid=123456789&set=a.1"))
+        assertTrue(LinkParser.isSinglePost("https://www.facebook.com/share/p/AbC123/"))
+        assertTrue(LinkParser.isSinglePost("https://www.tiktok.com/@user/photo/7412345678901234567"))
         assertTrue(LinkParser.isSinglePost("https://fb.watch/abc123/"))
     }
 

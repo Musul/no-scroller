@@ -20,7 +20,10 @@ class MainActivity : AppCompatActivity() {
         viewModel.handleIntent(intent)
         setContent {
             NoScrollerTheme {
-                NoScrollerRoot(viewModel)
+                NoScrollerRoot(
+                    viewModel,
+                    onExitApp = { finishAndRemoveTask() },
+                )
             }
         }
     }

@@ -113,7 +113,10 @@ fun BrowserScreen(
     }
     val hardBlocked = settings.hardLimits && tracker.blocked
 
-    val initialUrl = remember(account.id) { vm.consumeActiveBrowserUrl() ?: network.homeUrl }
+    var browserUrl by remember(account.id) {
+        mutableStateOf(vm.consumeActiveBrowserUrl() ?: network.homeUrl)
+    }
+    val requestedUrl by vm.activeBrowserUrl.collectAsStateWithLifecycle()
     val webView = remember(account.id) {
         WebView(context).apply {
             layoutParams = android.view.ViewGroup.LayoutParams(
@@ -191,14 +194,24 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(webView, account.id) {
+    LaunchedEffect(webView, account.id, browserUrl) {
         if (!SessionManager.profilesSupported()) {
             SessionManager.restoreFallback(context, account)
         }
         if (hardBlocked) {
             webView.loadUrl("about:blank")
         } else {
-            webView.loadAfterLayout(initialUrl)
+            webView.loadAfterLayout(browserUrl)
+        }
+    }
+
+    // The browser route is reused for the same account. When the viewer asks
+    // for a different post/profile after the browser is already open, consume
+    // the new URL and navigate instead of keeping the first page forever.
+    LaunchedEffect(requestedUrl) {
+        val target = vm.consumeActiveBrowserUrl() ?: return@LaunchedEffect
+        if (target != browserUrl) {
+            browserUrl = target
         }
     }
 

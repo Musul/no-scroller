@@ -16,6 +16,10 @@ import com.noscroller.app.data.UsageState
 import com.noscroller.app.links.LinkParser
 import com.noscroller.app.links.LinkResolution
 import com.noscroller.app.links.LinkResolver
+import com.noscroller.app.updates.InstallResult
+import com.noscroller.app.updates.UpdateCheckResult
+import com.noscroller.app.updates.UpdateInfo
+import com.noscroller.app.updates.UpdateManager
 import com.noscroller.app.web.CookieSnapshots
 import com.noscroller.app.web.SessionManager
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -26,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 import java.time.LocalDate
 
 data class BrowserLaunch(
@@ -34,10 +39,24 @@ data class BrowserLaunch(
     val initialUrl: String? = null,
 )
 
+sealed interface UpdateState {
+    data object Idle : UpdateState
+    data object Checking : UpdateState
+    data object UpToDate : UpdateState
+    data class Available(val info: UpdateInfo) : UpdateState
+    data class Downloading(val info: UpdateInfo, val progress: Int) : UpdateState
+    data class Ready(val info: UpdateInfo, val file: File) : UpdateState
+    data class Failed(
+        @StringRes val message: Int,
+        val releaseUrl: String? = null,
+    ) : UpdateState
+}
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = AppRepository(application)
     private val vault = CredentialVault(application)
     private val cookieSnapshots = CookieSnapshots(application)
+    private val updateManager = UpdateManager(application)
 
     val settings: StateFlow<AppSettings> = repository.settings.stateIn(
         viewModelScope,
@@ -75,11 +94,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _activeViewerUrl = MutableStateFlow<String?>(null)
     val activeViewerUrl = _activeViewerUrl.asStateFlow()
 
+    private val _externalLaunch = MutableStateFlow(false)
+
     private val _pendingBrowser = MutableStateFlow<BrowserLaunch?>(null)
     val pendingBrowser = _pendingBrowser.asStateFlow()
 
     private val _activeBrowserUrl = MutableStateFlow<String?>(null)
     val activeBrowserUrl = _activeBrowserUrl.asStateFlow()
+
+    private val _updateState = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    val updateState: StateFlow<UpdateState> = _updateState.asStateFlow()
 
     private var lastIntentSignature: String? = null
 
@@ -91,6 +115,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.usage.first()
             _locked.value = initialSettings.hasPin() && initialSettings.appLock
             _dataReady.value = true
+            if (initialSettings.autoUpdate) checkForUpdates(manual = false)
         }
     }
 
@@ -112,12 +137,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeViewerUrl.value = null
     }
 
-    fun openViewer(url: String, source: String = "received") {
+    fun openViewer(url: String, source: String = "received", external: Boolean = false) {
         val parsed = LinkParser.parse(url)
         if (parsed == null) {
             emitMessage(R.string.invalid_link)
             return
         }
+        _externalLaunch.value = external
         _activeViewerUrl.value = parsed.url
         _pendingViewer.value = parsed.url
         viewModelScope.launch {
@@ -132,8 +158,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openSavedLink(link: SavedLink) {
+        _externalLaunch.value = false
         _activeViewerUrl.value = link.url
         _pendingViewer.value = link.url
+    }
+
+    /** True when the viewer was opened by another app (WhatsApp, browser, share sheet). */
+    fun consumeExternalLaunch(): Boolean {
+        val external = _externalLaunch.value
+        _externalLaunch.value = false
+        return external
     }
 
     fun launchBrowser(network: SocialNetwork, url: String? = null) {
@@ -286,6 +320,98 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setAutoUpdate(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(autoUpdate = enabled) }
+        }
+        if (enabled) checkForUpdates(manual = false)
+    }
+
+    fun checkForUpdates(manual: Boolean = false) {
+        val current = _updateState.value
+        if (current is UpdateState.Checking || current is UpdateState.Downloading) return
+        viewModelScope.launch {
+            _updateState.value = UpdateState.Checking
+            when (val result = updateManager.check()) {
+                is UpdateCheckResult.Available -> {
+                    _updateState.value = UpdateState.Available(result.info)
+                    if (manual) emitMessage(R.string.update_available)
+                    downloadUpdate(result.info)
+                }
+                UpdateCheckResult.UpToDate -> {
+                    _updateState.value = UpdateState.UpToDate
+                    if (manual) emitMessage(R.string.update_up_to_date)
+                }
+                is UpdateCheckResult.Failed -> {
+                    _updateState.value = UpdateState.Failed(
+                        R.string.update_check_failed,
+                        result.releaseUrl,
+                    )
+                    if (manual) emitMessage(R.string.update_check_failed)
+                }
+            }
+        }
+    }
+
+    private fun downloadUpdate(info: UpdateInfo) {
+        viewModelScope.launch {
+            _updateState.value = UpdateState.Downloading(info, 0)
+            val file = runCatching {
+                updateManager.download(info) { progress ->
+                    _updateState.value = UpdateState.Downloading(info, progress)
+                }
+            }.getOrNull()
+            if (file == null) {
+                _updateState.value = UpdateState.Failed(
+                    R.string.update_download_failed,
+                    info.releaseUrl,
+                )
+                return@launch
+            }
+            _updateState.value = when (updateManager.validate(file)) {
+                UpdateManager.Validation.OK -> UpdateState.Ready(info, file)
+                UpdateManager.Validation.SIGNATURE -> UpdateState.Failed(
+                    R.string.update_signature_mismatch,
+                    info.releaseUrl,
+                )
+                UpdateManager.Validation.INVALID -> UpdateState.Failed(
+                    R.string.update_invalid_apk,
+                    info.releaseUrl,
+                )
+                UpdateManager.Validation.OLDER -> UpdateState.Failed(
+                    R.string.update_older_apk,
+                    info.releaseUrl,
+                )
+            }
+        }
+    }
+
+    fun installUpdate() {
+        val ready = _updateState.value as? UpdateState.Ready ?: return
+        when (updateManager.install(ready.file)) {
+            InstallResult.STARTED -> Unit
+            InstallResult.PERMISSION_REQUIRED -> emitMessage(R.string.update_allow_installs)
+            InstallResult.NO_INSTALLER -> _updateState.value = UpdateState.Failed(
+                R.string.update_no_installer,
+                ready.info.releaseUrl,
+            )
+        }
+    }
+
+    fun dismissUpdate() {
+        _updateState.value = UpdateState.Idle
+    }
+
+    fun openUpdateReleasePage() {
+        val url = when (val state = _updateState.value) {
+            is UpdateState.Ready -> state.info.releaseUrl
+            is UpdateState.Available -> state.info.releaseUrl
+            is UpdateState.Failed -> state.releaseUrl
+            else -> null
+        } ?: return
+        updateManager.openReleasePage(url)
+    }
+
     fun dismissOnboarding() {
         viewModelScope.launch {
             repository.updateSettings { it.copy(onboardingDismissed = true) }
@@ -394,7 +520,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (url.isNullOrBlank()) {
                     emitMessage(R.string.invalid_link)
                 } else {
-                    openViewer(url, source = "received")
+                    openViewer(url, source = "received", external = true)
                 }
             }
             Intent.ACTION_SEND -> {
@@ -402,7 +528,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (url.isNullOrBlank()) {
                     emitMessage(R.string.no_url_found)
                 } else {
-                    openViewer(url, source = "shared")
+                    openViewer(url, source = "shared", external = true)
                 }
             }
         }

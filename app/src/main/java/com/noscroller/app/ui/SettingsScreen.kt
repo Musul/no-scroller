@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.noscroller.app.BuildConfig
 import com.noscroller.app.MainViewModel
 import com.noscroller.app.R
+import com.noscroller.app.UpdateState
 import com.noscroller.app.data.SocialNetwork
 import com.noscroller.app.util.LocaleManager
 
@@ -56,6 +57,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val updateState by vm.updateState.collectAsStateWithLifecycle()
     var pinUnlocked by remember { mutableStateOf(false) }
     var showPinSetup by remember { mutableStateOf(false) }
     var showRemovePin by remember { mutableStateOf(false) }
@@ -221,6 +223,66 @@ fun SettingsScreen(
             }
 
             item {
+                SectionCard(
+                    title = stringResource(R.string.updates),
+                    subtitle = stringResource(R.string.updates_desc),
+                ) {
+                    SettingSwitchRow(
+                        title = stringResource(R.string.auto_updates),
+                        description = stringResource(R.string.auto_updates_desc),
+                        checked = settings.autoUpdate,
+                        onCheckedChange = vm::setAutoUpdate,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.version, BuildConfig.VERSION_NAME),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = { vm.checkForUpdates(manual = true) },
+                            enabled = updateState !is UpdateState.Checking &&
+                                updateState !is UpdateState.Downloading,
+                        ) {
+                            Text(stringResource(R.string.check_updates))
+                        }
+                    }
+                    updateStatusText(updateState)?.let { status ->
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    when (val state = updateState) {
+                        is UpdateState.Ready -> {
+                            Spacer(Modifier.height(10.dp))
+                            Button(
+                                onClick = vm::installUpdate,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(stringResource(R.string.update_install))
+                            }
+                        }
+                        is UpdateState.Failed -> {
+                            if (state.releaseUrl != null) {
+                                Spacer(Modifier.height(4.dp))
+                                TextButton(onClick = vm::openUpdateReleasePage) {
+                                    Text(stringResource(R.string.open_release_page))
+                                }
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+
+            item {
                 SectionCard(title = stringResource(R.string.notifications)) {
                     InfoLine(stringResource(R.string.notifications_desc))
                     Spacer(Modifier.height(10.dp))
@@ -362,6 +424,19 @@ fun SettingsScreen(
             },
         )
     }
+}
+
+@Composable
+private fun updateStatusText(state: UpdateState): String? = when (state) {
+    UpdateState.Idle -> null
+    UpdateState.Checking -> stringResource(R.string.update_checking)
+    UpdateState.UpToDate -> stringResource(R.string.update_up_to_date)
+    is UpdateState.Available -> stringResource(R.string.update_available)
+    is UpdateState.Downloading ->
+        stringResource(R.string.update_downloading, state.progress)
+    is UpdateState.Ready ->
+        stringResource(R.string.update_ready_status, state.info.version)
+    is UpdateState.Failed -> stringResource(state.message)
 }
 
 @Composable

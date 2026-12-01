@@ -61,7 +61,9 @@ class SinglePostPolicy(sourceUrl: String) : UrlPolicy {
         ?: Regex("(\\d{15,25})").find(path)?.groupValues?.getOrNull(1)
     private val instagramCode = Regex("/(?:p|reel|tv)/([A-Za-z0-9_-]+)").find(path)?.groupValues?.getOrNull(1)
     private val facebookId = Regex("/(?:reel|videos)/(\\d+)").find(path)?.groupValues?.getOrNull(1)
-        ?: Regex("[?&]v=(\\d+)").find(query)?.groupValues?.getOrNull(1)
+        ?: Regex("(?:^|[?&])v=(\\d+)").find(query)?.groupValues?.getOrNull(1)
+        ?: Regex("(?:^|[?&])(?:fbid|story_fbid)=(\\d+)").find(query)?.groupValues?.getOrNull(1)
+    private val facebookSharePost = path.contains("/share/p/") || path.contains("/share/v/")
 
     override fun allow(url: String): Boolean {
         if (url == "about:blank") return true
@@ -71,6 +73,14 @@ class SinglePostPolicy(sourceUrl: String) : UrlPolicy {
         val candidateHost = candidate.host?.lowercase().orEmpty()
         val candidatePath = candidate.path.orEmpty()
         val candidateQuery = candidate.query.orEmpty()
+
+        // WhatsApp click-to-chat pages (`/message/<code>`) resolve to a
+        // `whatsapp://send` deep link in their own JavaScript. Let the page
+        // load so the app link handler can launch WhatsApp; otherwise the
+        // single-post policy would block the tap and nothing would happen.
+        if (candidateHost == "api.whatsapp.com" || candidateHost == "web.whatsapp.com") {
+            return true
+        }
 
         return when (network) {
             SocialNetwork.X -> {
@@ -85,7 +95,7 @@ class SinglePostPolicy(sourceUrl: String) : UrlPolicy {
                     candidatePath.startsWith("/embed/v2/") &&
                     (tiktokId == null || candidatePath.contains(tiktokId))
                 val isVideo = hostMatches(candidateHost, "tiktok.com") &&
-                    candidatePath.contains("/video/") &&
+                    (candidatePath.contains("/video/") || candidatePath.contains("/photo/")) &&
                     (tiktokId == null || candidatePath.contains(tiktokId))
                 isEmbed || isVideo
             }
@@ -107,7 +117,23 @@ class SinglePostPolicy(sourceUrl: String) : UrlPolicy {
                     (candidatePath.contains("/reel/$facebookId") || candidatePath.contains("/videos/$facebookId"))
                 val isWatch = facebookId != null &&
                     (candidatePath.startsWith("/watch") || candidateQuery.contains("v=$facebookId"))
-                isPlugin || isReel || isWatch
+                val isPhoto = facebookId != null && (
+                    candidatePath.contains("/photo") ||
+                        candidatePath.contains("/photos/") ||
+                        candidatePath.contains("/permalink.php") ||
+                        candidateQuery.contains("fbid=$facebookId") ||
+                        candidateQuery.contains("story_fbid=$facebookId")
+                    )
+                // facebook.com/share/… links redirect to the canonical post.
+                val isSharePost = facebookSharePost && (
+                    candidatePath.contains("/photo") ||
+                        candidatePath.contains("/photos/") ||
+                        candidatePath.contains("/permalink.php") ||
+                        candidatePath.contains("/reel/") ||
+                        candidatePath.contains("/videos/") ||
+                        candidatePath.startsWith("/watch")
+                    )
+                isPlugin || isReel || isWatch || isPhoto || isSharePost
             }
             null -> {
                 host.isNotEmpty() && candidateHost == host && candidatePath == path
@@ -132,6 +158,10 @@ fun configureWebView(
     onProgress: (Int) -> Unit = {},
     onTitle: (String) -> Unit = {},
 ) {
+    if (BuildConfig.DEBUG) {
+        WebView.setWebContentsDebuggingEnabled(true)
+    }
+
     // Compose's AndroidView defaults to WRAP_CONTENT. With WRAP_CONTENT, WebView
     // reports 0px for dynamic viewport units (100dvh/100svh), which collapses
     // modern login pages such as X and TikTok into a blank screen.
@@ -226,6 +256,11 @@ private class SocialWebViewClient(
 ) : WebViewClient() {
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val url = request.url.toString()
+        // App links must get a chance before the single-post policy blocks them:
+        // wa.me / api.whatsapp.com, whatsapp://, tg://, mailto:, intent://, etc.
+        if (ExternalLinks.handle(view.context, view, request.url, request.hasGesture())) {
+            return true
+        }
         if (policy.allow(url)) return false
         onBlocked(url)
         return true
@@ -299,8 +334,23 @@ private class SocialChromeClient(
 
         popup.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val scheme = request.url.scheme?.lowercase()
-                return scheme != "https" && scheme != "http"
+                val handled = ExternalLinks.handle(
+                    view.context,
+                    view,
+                    request.url,
+                    request.hasGesture(),
+                )
+                if (handled) {
+                    // If the hand-off launched another app, the popup stays
+                    // blank. Close it once we know no page was loaded.
+                    view.postDelayed({
+                        val current = view.url.orEmpty()
+                        if (current.isBlank() || current == "about:blank") {
+                            popups[popup]?.dismiss()
+                        }
+                    }, 700)
+                }
+                return handled
             }
 
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) {
@@ -714,6 +764,55 @@ fun probeFullscreenMedia(webView: WebView, onResult: (Boolean) -> Unit) {
     }
 }
 
+/**
+ * True when the page contains a video (or a play button for a lazy video).
+ * Image posts and carousels return false, so the viewer can stay in the
+ * scrollable reader instead of the forced full-screen media mode.
+ */
+fun probePageVideo(webView: WebView, onResult: (Boolean) -> Unit) {
+    webView.evaluateJavascript(PAGE_VIDEO_PROBE_JS) { result ->
+        onResult(result?.contains("1") == true)
+    }
+}
+
+data class PageContentInfo(
+    val textLength: Int,
+    val hasLargeMedia: Boolean,
+    val hasVideo: Boolean,
+    val hasMain: Boolean,
+    val hasPrimaryColumn: Boolean,
+) {
+    /**
+     * A login wall or an empty shell usually has almost no text and no
+     * large media. A real post has a caption, an image or a video.
+     */
+    fun hasContent(): Boolean = textLength >= 200 || hasLargeMedia || hasVideo
+}
+
+fun probePageContent(webView: WebView, onResult: (PageContentInfo) -> Unit) {
+    webView.evaluateJavascript(PAGE_CONTENT_PROBE_JS) { result ->
+        val parts = result?.trim('"')?.split('|').orEmpty()
+        if (parts.size < 5) {
+            onResult(PageContentInfo(0, false, false, false, false))
+            return@evaluateJavascript
+        }
+        onResult(
+            PageContentInfo(
+                textLength = parts[0].toIntOrNull() ?: 0,
+                hasLargeMedia = parts[1] == "1",
+                hasVideo = parts[2] == "1",
+                hasMain = parts[3] == "1",
+                hasPrimaryColumn = parts[4] == "1",
+            )
+        )
+    }
+}
+
+/** Removes the forced full-screen media styles, restoring the scrollable page. */
+fun exitFullscreenMedia(webView: WebView) {
+    webView.evaluateJavascript(EXIT_FULLSCREEN_MEDIA_JS, null)
+}
+
 private const val TRACKING_JS = """
 (function() {
   if (window.__noScrollerTracking) return;
@@ -742,30 +841,68 @@ private const val TRACKING_JS = """
 private const val CLEAN_VIEW_JS = """
 (function() {
   try {
-    if (document.getElementById('ns-clean-style')) return;
-    var style = document.createElement('style');
-    style.id = 'ns-clean-style';
-    style.textContent = `
-      html, body { overscroll-behavior: none !important; }
+    if (!document.getElementById('ns-clean-style')) {
+      var style = document.createElement('style');
+      style.id = 'ns-clean-style';
+      style.textContent = `
+      html, body {
+        overflow-y: auto !important;
+        overscroll-behavior: none !important;
+        -webkit-overflow-scrolling: touch;
+      }
       header, nav, footer, [role="banner"], [role="navigation"], [role="contentinfo"],
       [data-testid="BottomBar"], [data-testid="sidebarColumn"], [data-testid="TopBar"],
+      [data-testid="mobile-topbar"], [data-testid="mobile-bottom-nav"],
       [class*="tiktok-embed-footer"], [class*="DivFooterContainer"],
       [class*="DivBrowserModeContainer"], [id*="onetrust"], [class*="cookie-banner"],
-      [class*="CookieBanner"], [class*="app-banner"] {
+      [class*="CookieBanner"], [class*="app-banner"], [class*="AppBanner"],
+      [class*="smart-banner"], [class*="SmartBanner"], [class*="OpenInApp"],
+      [class*="open-in-app"], [class*="BottomBanner"], [class*="bottom-banner"] {
         display: none !important;
       }
       video, img { max-width: 100vw !important; }
       video { max-height: 100vh !important; }
     `;
-    document.head.appendChild(style);
+      document.head.appendChild(style);
+    }
 
     document.querySelectorAll('a[target="_blank"]').forEach(function(a) {
       a.target = '_self';
     });
-    document.addEventListener('click', function(e) {
-      var a = e.target && e.target.closest ? e.target.closest('a') : null;
-      if (a && a.target === '_blank') { e.preventDefault(); a.target = '_self'; }
-    }, true);
+    if (!window.__nsCleanClick) {
+      window.__nsCleanClick = true;
+      document.addEventListener('click', function(e) {
+        var a = e.target && e.target.closest ? e.target.closest('a') : null;
+        if (a && a.target === '_blank') { e.preventDefault(); a.target = '_self'; }
+      }, true);
+    }
+
+    // Instagram's mobile web shell keeps a fixed bottom tab bar with links
+    // to the feed, Reels and Explore. Hide that container so the single-post
+    // reader does not look like the app's feed.
+    function hideBottomNav() {
+      try {
+        var reels = document.querySelector('a[href*="/reels/"]');
+        var explore = document.querySelector('a[href*="/explore/"]');
+        if (!reels || !explore) return;
+        var el = reels;
+        while (el && el !== document.body) {
+          var rect = el.getBoundingClientRect();
+          var position = getComputedStyle(el).position;
+          if (position === 'fixed' && rect.height > 20 &&
+              rect.bottom >= innerHeight - 20) {
+            el.style.setProperty('display', 'none', 'important');
+            return;
+          }
+          el = el.parentElement;
+        }
+      } catch (e) {}
+    }
+    hideBottomNav();
+    if (!window.__nsCleanNavTimer) {
+      window.__nsCleanNavTimer = true;
+      setInterval(hideBottomNav, 1500);
+    }
 
     function playFirstVideo() {
       var video = document.querySelector('video');
@@ -994,6 +1131,87 @@ private const val VIDEO_FULLSCREEN_BUTTONS_JS = """
   window.addEventListener('scroll', placeAll, { passive: true });
   window.addEventListener('resize', placeAll);
   setInterval(placeAll, 900);
+})();
+"""
+
+private const val PAGE_VIDEO_PROBE_JS = """
+(function() {
+  try {
+    if (document.querySelector('video')) return '1';
+    if (document.querySelector('[aria-label="Play video"], [aria-label="Play"]')) return '1';
+    return '0';
+  } catch (e) {
+    return '0';
+  }
+})();
+"""
+
+private const val PAGE_CONTENT_PROBE_JS = """
+(function() {
+  try {
+    var text = (document.body && document.body.innerText || '').trim();
+    var largeMedia = false;
+    var media = document.querySelectorAll('img, video');
+    for (var i = 0; i < media.length; i++) {
+      var rect = media[i].getBoundingClientRect();
+      if (rect.width > 150 && rect.height > 150) {
+        largeMedia = true;
+        break;
+      }
+    }
+    var hasVideo = false;
+    var videos = document.querySelectorAll('video');
+    for (var j = 0; j < videos.length; j++) {
+      var videoRect = videos[j].getBoundingClientRect();
+      if (videoRect.width > 100 && videoRect.height > 100) {
+        hasVideo = true;
+        break;
+      }
+    }
+    if (!hasVideo) {
+      var play = document.querySelector('[aria-label="Play video"], [aria-label="Play"]');
+      if (play) {
+        var playRect = play.getBoundingClientRect();
+        hasVideo = playRect.width > 0 && playRect.height > 0;
+      }
+    }
+    var hasMain = !!document.querySelector('main, [role="main"]');
+    var hasPrimary = !!document.querySelector('[data-testid="primaryColumn"]');
+    return [
+      text.length,
+      largeMedia ? 1 : 0,
+      hasVideo ? 1 : 0,
+      hasMain ? 1 : 0,
+      hasPrimary ? 1 : 0
+    ].join('|');
+  } catch (e) {
+    return '0|0|0|0|0';
+  }
+})();
+"""
+
+private const val EXIT_FULLSCREEN_MEDIA_JS = """
+(function() {
+  try {
+    var style = document.getElementById('ns-fullscreen-style');
+    if (style) style.remove();
+    Array.prototype.forEach.call(
+      document.querySelectorAll('img.ns-fullscreen-media'),
+      function(img) {
+        img.classList.remove('ns-fullscreen-media');
+        img.style.removeProperty('visibility');
+      }
+    );
+    Array.prototype.forEach.call(document.querySelectorAll('video'), function(video) {
+      ['visibility', 'position', 'top', 'left', 'width', 'height',
+       'max-width', 'max-height', 'object-fit', 'background', 'z-index'
+      ].forEach(function(prop) { video.style.removeProperty(prop); });
+    });
+    Array.prototype.forEach.call(
+      document.querySelectorAll('[aria-label="Play video"], [aria-label="Play"]'),
+      function(button) { button.style.removeProperty('visibility'); }
+    );
+  } catch (e) {}
 })();
 """
 

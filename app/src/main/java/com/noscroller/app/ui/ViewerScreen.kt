@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -92,11 +93,14 @@ import com.noscroller.app.web.SessionManager
 import com.noscroller.app.web.SinglePostPolicy
 import com.noscroller.app.web.configureWebView
 import com.noscroller.app.web.dismissChromeOverlays
+import com.noscroller.app.web.exitFullscreenMedia
 import com.noscroller.app.web.injectCleanView
 import com.noscroller.app.web.injectFullscreenMedia
 import com.noscroller.app.web.loadAfterLayout
 import com.noscroller.app.web.mobileUserAgent
 import com.noscroller.app.web.probeFullscreenMedia
+import com.noscroller.app.web.probePageContent
+import com.noscroller.app.web.probePageVideo
 import com.noscroller.app.web.setFullscreenMediaFit
 import kotlinx.coroutines.delay
 
@@ -120,6 +124,8 @@ fun ViewerScreen(
     var showCleanWeb by remember(url) { mutableStateOf(false) }
     var cleanWebUrl by remember(url) { mutableStateOf(url) }
     var cleanWebSource by remember(url) { mutableStateOf(url) }
+    var cleanWebFullscreen by remember(url) { mutableStateOf(true) }
+    var cleanWebFallback by remember(url) { mutableStateOf<String?>(null) }
     var showPostDetails by remember(url) { mutableStateOf(false) }
     var fallbackUrl by remember(url) { mutableStateOf<String?>(null) }
     var autoFallbackDone by remember(url) { mutableStateOf(false) }
@@ -141,9 +147,16 @@ fun ViewerScreen(
         Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
     }
 
-    fun openCleanWeb(targetUrl: String, sourceUrl: String) {
+    fun openCleanWeb(
+        targetUrl: String,
+        sourceUrl: String,
+        fullscreen: Boolean = true,
+        fallbackUrl: String? = null,
+    ) {
         cleanWebUrl = targetUrl
         cleanWebSource = sourceUrl
+        cleanWebFullscreen = fullscreen
+        cleanWebFallback = fallbackUrl
         showCleanWeb = true
     }
 
@@ -170,6 +183,8 @@ fun ViewerScreen(
             onClose = { showCleanWeb = false },
             onOpenBrowser = { n, target -> onOpenBrowser(n, target) },
             onFallback = { target -> fallbackUrl = target },
+            startFullscreen = cleanWebFullscreen,
+            fallbackUrl = cleanWebFallback,
         )
         return
     }
@@ -191,23 +206,35 @@ fun ViewerScreen(
     }
 
     if (!loading && current is LinkResolution.Web) {
+        val webAccount = current.network?.let { vm.accountFor(it) }
+        // A logged-in session can render the real post page, where comments
+        // and the full carousel live. Logged-out users keep the embed, which
+        // is more reliable. TikTok always keeps its clean embed.
+        val preferSource = webAccount?.loggedIn == true &&
+            (current.network == SocialNetwork.INSTAGRAM ||
+                current.network == SocialNetwork.FACEBOOK ||
+                current.network == SocialNetwork.X)
         CleanPostScreen(
-            startUrl = current.url,
+            startUrl = if (preferSource) current.sourceUrl else current.url,
             sourceUrl = current.sourceUrl,
             network = current.network,
-            account = current.network?.let { vm.accountFor(it) },
+            account = webAccount,
             onClose = onBack,
             onOpenBrowser = { n, target -> onOpenBrowser(n, target) },
             onFallback = { target -> fallbackUrl = target },
+            // Never force a single image to fill the screen: image posts and
+            // carousels must stay scrollable so the caption and comments show.
+            startFullscreen = false,
+            fallbackUrl = if (preferSource) current.url else null,
         )
         return
     }
 
+    BackHandler { onBack() }
+
     val video = current as? LinkResolution.Video
     val post = current as? LinkResolution.Post
-    val mediaOverlay = !loading && (
-        video != null || (post != null && post.images.isNotEmpty())
-        )
+    val mediaOverlay = !loading && video != null
     ImmersiveMode(mediaOverlay)
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -223,9 +250,16 @@ fun ViewerScreen(
                     onCopy = ::copyLink,
                     onOpenPost = {
                         when (current) {
-                            is LinkResolution.Video -> openCleanWeb(current.sourceUrl, current.sourceUrl)
-                            is LinkResolution.Post -> openCleanWeb(current.sourceUrl, current.sourceUrl)
-                            is LinkResolution.Web -> openCleanWeb(current.url, current.sourceUrl)
+                            is LinkResolution.Video ->
+                                openCleanWeb(current.embedUrl ?: current.sourceUrl, current.sourceUrl)
+                            is LinkResolution.Post -> openCleanWeb(
+                                targetUrl = current.sourceUrl,
+                                sourceUrl = current.sourceUrl,
+                                fullscreen = false,
+                                fallbackUrl = current.embedUrl,
+                            )
+                            is LinkResolution.Web ->
+                                openCleanWeb(current.url, current.sourceUrl, fullscreen = false)
                             else -> Unit
                         }
                     },
@@ -245,7 +279,7 @@ fun ViewerScreen(
                         title = stringResource(R.string.viewer_error_title),
                         body = stringResource(R.string.viewer_error_desc),
                         onRetry = { retryToken++ },
-                        onCleanView = { openCleanWeb(url, url) },
+                        onCleanView = { openCleanWeb(url, url, fullscreen = false) },
                         onOpenBrowser = if (network != null) {
                             { onOpenBrowser(network, url) }
                         } else null,
@@ -259,7 +293,14 @@ fun ViewerScreen(
                     )
                     current is LinkResolution.Post -> PostContent(
                         post = current,
-                        onOpenPost = { openCleanWeb(current.sourceUrl, current.sourceUrl) },
+                        onOpenPost = {
+                            openCleanWeb(
+                                targetUrl = current.sourceUrl,
+                                sourceUrl = current.sourceUrl,
+                                fullscreen = false,
+                                fallbackUrl = current.embedUrl,
+                            )
+                        },
                         onCopy = ::copyLink,
                         onClose = onBack,
                     )
@@ -280,7 +321,9 @@ fun ViewerScreen(
                         title = stringResource(R.string.viewer_error_title),
                         body = stringResource(R.string.viewer_error_desc),
                         onRetry = { retryToken++ },
-                        onCleanView = { openCleanWeb(current.sourceUrl, current.sourceUrl) },
+                        onCleanView = {
+                            openCleanWeb(current.sourceUrl, current.sourceUrl, fullscreen = false)
+                        },
                         onOpenBrowser = network?.let { { onOpenBrowser(it, current.sourceUrl) } },
                         onCopy = ::copyLink,
                     )
@@ -296,7 +339,9 @@ fun ViewerScreen(
                     network = resolvedNetwork,
                     onBack = onBack,
                     onCopy = ::copyLink,
-                    onOpenPost = { openCleanWeb(overlaySource, overlaySource) },
+                    onOpenPost = {
+                        openCleanWeb(video?.embedUrl ?: overlaySource, overlaySource)
+                    },
                     onOpenBrowser = if (resolvedNetwork != null) {
                         { onOpenBrowser(resolvedNetwork, url) }
                     } else null,
@@ -318,7 +363,14 @@ fun ViewerScreen(
         PostDetailsDialog(
             post = post,
             onDismiss = { showPostDetails = false },
-            onOpenPost = { openCleanWeb(post.sourceUrl, post.sourceUrl) },
+            onOpenPost = {
+                openCleanWeb(
+                    targetUrl = post.sourceUrl,
+                    sourceUrl = post.sourceUrl,
+                    fullscreen = false,
+                    fallbackUrl = post.embedUrl,
+                )
+            },
             onCopy = ::copyLink,
         )
     }
@@ -696,43 +748,102 @@ private fun PostContent(
 ) {
     if (post.images.isNotEmpty()) {
         val pagerState = rememberPagerState(pageCount = { post.images.size })
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black),
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 28.dp),
         ) {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-            ) { page ->
-                AsyncImage(
-                    model = post.images[page],
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            if (post.images.size > 1) {
-                Row(
+            item {
+                Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = 22.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        .fillMaxWidth()
+                        .aspectRatio(4f / 5f)
+                        .background(Color.Black),
                 ) {
-                    repeat(post.images.size) { index ->
-                        Box(
-                            modifier = Modifier
-                                .size(if (index == pagerState.currentPage) 8.dp else 6.dp)
-                                .background(
-                                    color = if (index == pagerState.currentPage) {
-                                        Color.White
-                                    } else {
-                                        Color.White.copy(alpha = 0.4f)
-                                    },
-                                    shape = CircleShape,
-                                ),
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxSize(),
+                    ) { page ->
+                        AsyncImage(
+                            model = post.images[page],
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
                         )
+                    }
+                    if (post.images.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            repeat(post.images.size) { index ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(if (index == pagerState.currentPage) 8.dp else 6.dp)
+                                        .background(
+                                            color = if (index == pagerState.currentPage) {
+                                                Color.White
+                                            } else {
+                                                Color.White.copy(alpha = 0.4f)
+                                            },
+                                            shape = CircleShape,
+                                        ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (!post.title.isNullOrBlank() || !post.author.isNullOrBlank()) {
+                        Column {
+                            Text(
+                                text = post.title ?: post.author.orEmpty(),
+                                style = MaterialTheme.typography.titleLarge,
+                            )
+                            if (!post.author.isNullOrBlank() && post.author != post.title) {
+                                Text(
+                                    text = post.author,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    if (!post.text.isNullOrBlank()) {
+                        Text(
+                            text = post.text,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                    if (post.images.size > 1) {
+                        Text(
+                            text = stringResource(R.string.carousel_hint, post.images.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Button(
+                        onClick = onOpenPost,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.view_comments))
+                    }
+                    OutlinedButton(
+                        onClick = onCopy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.copy_link))
+                    }
+                    TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.close))
                     }
                 }
             }
@@ -878,6 +989,8 @@ private fun CleanPostScreen(
     onClose: () -> Unit,
     onOpenBrowser: ((SocialNetwork, String) -> Unit)? = null,
     onFallback: (String) -> Unit = {},
+    startFullscreen: Boolean = true,
+    fallbackUrl: String? = null,
 ) {
     val context = LocalContext.current
     val webView = remember {
@@ -890,19 +1003,40 @@ private fun CleanPostScreen(
     }
     var progress by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
-    var fullscreen by remember { mutableStateOf(true) }
+    var fullscreen by remember(startUrl, startFullscreen) { mutableStateOf(startFullscreen) }
     var fillScreen by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var fallbackTriggered by remember { mutableStateOf(false) }
     var probeScheduled by remember { mutableStateOf(false) }
+    var pageHasVideo by remember(startUrl) { mutableStateOf(false) }
+    var fallbackLoaded by remember(startUrl) { mutableStateOf(false) }
+    var contentWarningShown by remember(startUrl) { mutableStateOf(false) }
     var disposed by remember { mutableStateOf(false) }
     val fullscreenState = rememberUpdatedState(fullscreen)
     val fillScreenState = rememberUpdatedState(fillScreen)
 
+    fun leaveFullscreen() {
+        fullscreen = false
+        exitFullscreenMedia(webView)
+        injectCleanView(webView)
+        webView.postDelayed({
+            if (!disposed) {
+                probePageVideo(webView) { hasVideo -> pageHasVideo = hasVideo }
+            }
+        }, 800)
+    }
+
     ImmersiveMode(fullscreen)
 
     BackHandler {
-        if (webView.canGoBack()) webView.goBack() else onClose()
+        if (fullscreenState.value) {
+            // Back from the media player returns to the post reader first.
+            leaveFullscreen()
+        } else {
+            // The next back leaves the single-post view. For a link received
+            // from another app, the viewer then exits to that app.
+            onClose()
+        }
     }
 
     DisposableEffect(webView) {
@@ -921,21 +1055,54 @@ private fun CleanPostScreen(
                 progress = 100
                 if (fullscreenState.value) {
                     injectFullscreenMedia(webView, fillScreenState.value)
+                    if (!probeScheduled) {
+                        probeScheduled = true
+                        webView.postDelayed({
+                            if (!disposed && !fallbackTriggered) {
+                                probeFullscreenMedia(webView) { playable ->
+                                    if (!playable && !disposed && !fallbackTriggered) {
+                                        fallbackTriggered = true
+                                        onFallback(sourceUrl)
+                                    }
+                                }
+                            }
+                        }, 6_500)
+                    }
                 } else {
+                    // Reader mode: keep the page scrollable so the caption,
+                    // carousel and comments stay reachable.
                     injectCleanView(webView)
-                }
-                if (!probeScheduled) {
-                    probeScheduled = true
                     webView.postDelayed({
-                        if (!disposed && !fallbackTriggered) {
-                            probeFullscreenMedia(webView) { playable ->
-                                if (!playable && !disposed && !fallbackTriggered) {
-                                    fallbackTriggered = true
-                                    onFallback(sourceUrl)
+                        if (disposed) return@postDelayed
+                        probePageContent(webView) { info ->
+                            pageHasVideo = info.hasVideo
+                            if (!disposed && !info.hasContent() && !contentWarningShown) {
+                                contentWarningShown = true
+                                val fallback = fallbackUrl
+                                if (fallback != null && !fallbackLoaded &&
+                                    webView.url != fallback
+                                ) {
+                                    fallbackLoaded = true
+                                    Toast.makeText(
+                                        context,
+                                        R.string.comments_need_login,
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                    // The embed pages use a desktop-width
+                                    // viewport; a little text zoom keeps them
+                                    // legible on a phone.
+                                    webView.settings.textZoom = 135
+                                    webView.loadUrl(fallback)
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        R.string.comments_need_login,
+                                        Toast.LENGTH_LONG,
+                                    ).show()
                                 }
                             }
                         }
-                    }, 6_500)
+                    }, 3_000)
                 }
             },
             onBlocked = {
@@ -961,7 +1128,7 @@ private fun CleanPostScreen(
         }
     }
 
-    LaunchedEffect(webView) {
+    LaunchedEffect(webView, startUrl) {
         if (!SessionManager.profilesSupported() && account != null) {
             SessionManager.restoreFallback(context, account)
         }
@@ -999,7 +1166,7 @@ private fun CleanPostScreen(
                 OverlayCircleButton(
                     icon = Icons.Default.ArrowBack,
                     contentDescription = stringResource(R.string.back),
-                    onClick = onClose,
+                    onClick = { leaveFullscreen() },
                 )
                 Spacer(Modifier.weight(1f))
                 Box {
@@ -1016,8 +1183,7 @@ private fun CleanPostScreen(
                             text = { Text(stringResource(R.string.exit_full_screen)) },
                             onClick = {
                                 menuOpen = false
-                                fullscreen = false
-                                webView.reload()
+                                leaveFullscreen()
                             },
                         )
                         DropdownMenuItem(
@@ -1096,13 +1262,55 @@ private fun CleanPostScreen(
                 },
                 onBack = onClose,
                 actions = {
-                    TextButton(
-                        onClick = {
-                            fullscreen = true
-                            injectFullscreenMedia(webView, fillScreen)
-                        },
-                    ) {
-                        Text(stringResource(R.string.full_screen))
+                    if (pageHasVideo) {
+                        TextButton(
+                            onClick = {
+                                fullscreen = true
+                                injectFullscreenMedia(webView, fillScreen)
+                            },
+                        ) {
+                            Text(stringResource(R.string.full_screen))
+                        }
+                    }
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = null)
+                        }
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.open_original_post)) },
+                                onClick = {
+                                    menuOpen = false
+                                    if (webView.url != sourceUrl) webView.loadUrl(sourceUrl)
+                                },
+                            )
+                            if (network != null && onOpenBrowser != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.open_in_network)) },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenBrowser(network, sourceUrl)
+                                    },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.copy_link)) },
+                                onClick = {
+                                    menuOpen = false
+                                    copyToClipboard(context, sourceUrl)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.close)) },
+                                onClick = {
+                                    menuOpen = false
+                                    onClose()
+                                },
+                            )
+                        }
                     }
                 },
             )

@@ -4,10 +4,10 @@ Android app for **intentional social media use**: the home screen has no feed, e
 
 **APK:** [GitHub Releases](https://github.com/Musul/no-scroller/releases/latest)  
 **Package:** `com.noscroller.app`  
-**Version:** 1.4.1  
+**Version:** 1.5.0  
 **Min Android:** 8.0 (API 26)  
 **Target:** Android 16 (API 36)  
-**SHA-256:** `7DEFEC1CC7584AFC0CD4768A884A4B2CA863D36CBA37D8DAC82D5F288704292D`
+**SHA-256:** `830F1AFF823FE35466C1ABB0F90FDC16754EA6E7C28A775D2D94C4826C6CC5E9`
 
 > The APK is signed with the Android debug key so it is installable as a personal sideload. If you later install a build signed with a different key, uninstall the old one first.
 
@@ -15,15 +15,23 @@ Android app for **intentional social media use**: the home screen has no feed, e
 
 ## Install
 
-1. Download `NoScroller-1.4.1.apk` from [Releases](https://github.com/Musul/no-scroller/releases/latest).
+1. Download `NoScroller-1.5.0.apk` from [Releases](https://github.com/Musul/no-scroller/releases/latest).
 2. Allow installing unknown apps for the file manager/browser you use.
 3. Install it.
 
 Or with ADB:
 
 ```powershell
-adb install -r NoScroller-1.4.1.apk
+adb install -r NoScroller-1.5.0.apk
 ```
+
+### What changed in 1.5.0
+
+- **Image posts and carousels are readable again.** A shared image post or carousel no longer forces one image into a black full-screen view. The post opens in a scrollable reader where you can swipe through the carousel, read the caption and tap **View comments**.
+- **Comments are one tap away.** The clean single-post page starts in reader mode for image posts. If the network account is signed in, it loads the real post page so comments are visible; otherwise it keeps the lighter embed. Video posts still open in the full-screen player.
+- **App links open their app.** `whatsapp://`, `wa.me`, `api.whatsapp.com`, `chat.whatsapp.com`, `tg://`, `t.me`, `mailto:`, `tel:`, `sms:`, `market:` and `intent://` links are handed to Android instead of being blocked or landing on WhatsApp’s download page. This fixes Linktree-style “Chat on WhatsApp” buttons.
+- **Automatic updates from GitHub Releases.** On launch the app checks `Musul/no-scroller` for a newer release, downloads the APK, verifies its SHA-256 and signing certificate, and opens the Android installer. Android always asks for the final confirmation; a normal sideloaded app cannot install silently. Settings → Updates has an on/off switch and **Check now**.
+- Reader mode keeps the single-post navigation block: feed and profile links are still blocked.
 
 ### What changed in 1.4.1
 
@@ -131,11 +139,17 @@ YouTube links are intentionally not handled; they open in YouTube as requested.
 - **X**: public fxtwitter/vxtwitter resolvers (toggleable for privacy), local page parsing fallback, direct video, photos, text posts and official single-post embed fallback. Tested with a real X video and a text post.
 - **Instagram / Facebook**: on-device extraction where the page allows it; otherwise a single-post embed/clean WebView. No feed and no recommended content. Tested with a public Facebook video link: it opened in the clean single-post view with the video visible.
 - **Direct media**: `.mp4`, `.m3u8`, `.webm` links play in a minimal player.
-- Photos and text posts are rendered natively with “Open post” / copy-link actions.
+- Photos and text posts are rendered natively with the caption, carousel paging, **View comments** and copy-link actions. The clean single-post page starts in a scrollable reader for image posts, so the caption and comments stay reachable.
 - “Open post” opens only the single post in a constrained WebView. Feed/profile navigation is blocked; likes/comments still work where the site allows them.
 - Stories, profiles and feed links are not treated as single posts: the app offers to open them in the timed browser instead.
 - Links are saved automatically to the inbox.
 - Error states offer retry, clean view, copy link, and open in timed browser.
+
+### Updates
+- Checks the latest GitHub Release on launch (no background service).
+- Downloads the APK, verifies SHA-256 and the signing certificate before installing.
+- Opens the Android package installer; the final confirmation is required by Android.
+- Settings → Updates: automatic updates on/off, current status and **Check now**.
 
 ### No notification / no background
 - No notification permission.
@@ -166,10 +180,11 @@ YouTube links are intentionally not handled; they open in YouTube as requested.
    - If the same account also fails in Chrome, wait a few hours, switch networks, or complete Instagram’s security check in the real browser before retrying. A WebView setting cannot bypass a server-side account block.
 2. **Extractors are best-effort.** TikTok’s page format can change; X relies partly on public resolvers; Instagram/Facebook may need a session. The app always falls back to a single-post clean view instead of the feed.
 3. **Multi-account isolation** needs AndroidX WebKit multi-profile support (modern WebView). Without it, the app warns you and uses cookie snapshots, which can make sessions interfere.
-4. **The release APK is debug-key signed**, suitable for personal sideloading. It is not a Play Store release.
+4. **The release APK is debug-key signed**, suitable for personal sideloading. It is not a Play Store release. Automatic updates only work when the new APK is signed with the same key as the installed app; the app verifies the certificate and shows a clear error otherwise.
 5. **Tested on a physical Pixel 9a (Android 17, WebView 158.x)** and on emulators (Android 17/API 37 and Android 13 for old-WebView behavior). The current Android System WebView release is **159.x** (November 2026); the app uses the system WebView, not a bundled one.
 6. **Platform terms of service** may prohibit automated extraction or embedding. This is a personal-use tool; you are responsible for how you use it.
 7. **YouTube is not supported by design.**
+8. **The final update confirmation is an Android requirement.** The app can detect, download and open the installer automatically, but a normal sideloaded app cannot install an APK silently.
 
 ---
 
@@ -249,6 +264,8 @@ app/src/main/java/com/noscroller/app/
   web/WebViewSupport.kt            WebView config, popups, clean mode
   links/LinkParser.kt              URL parsing / classification
   links/LinkResolver.kt            TikTok/X/IG/FB/direct media extraction
+  web/ExternalLinks.kt             app-link hand-off (WhatsApp, Telegram, intent://)
+  updates/UpdateManager.kt         GitHub Releases check, download and install
   ui/                              Compose screens
 ```
 

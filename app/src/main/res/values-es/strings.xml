@@ -137,7 +137,7 @@
     <string name="idle_timeout_desc">Si no hay scroll, toques ni vídeo reproduciéndose durante este tiempo, el contador se pausa. Ver enlaces está exento.</string>
     <string name="seconds_value">%1$d s</string>
     <string name="privacy">Privacidad</string>
-    <string name="privacy_desc">Todo se queda en este teléfono. Sin analíticas, sin servidores de cuentas, sin telemetría.</string>
+    <string name="privacy_desc">Todo se queda en este teléfono. Sin analíticas, sin servidores de cuentas, sin telemetría. Las comprobaciones de actualización solo contactan con GitHub Releases.</string>
     <string name="link_handling">Apertura de enlaces</string>
     <string name="link_handling_desc">Permite que No-Scroller abra enlaces de Instagram, Facebook, TikTok y X. En Android 12 o superior, actívalo en los ajustes del sistema.</string>
     <string name="open_settings">Abrir ajustes del sistema</string>
@@ -211,4 +211,32 @@
     <string name="fill_video">Rellenar vídeo</string>
     <string name="post_details">Detalles de la publicación</string>
     <string name="opening_timed_browser">No se pudo cargar el vídeo. Abriendo la publicación en el navegador con temporizador.</string>
+    <string name="view_comments">Ver comentarios</string>
+    <string name="open_original_post">Abrir publicación original</string>
+    <string name="carousel_hint">Desliza para ver las %1$d imágenes.</string>
+    <string name="no_app_for_link">Ninguna app puede abrir este enlace.</string>
+    <string name="comments_need_login">Vuelve a iniciar sesión para ver los comentarios. Mostrando solo la publicación.</string>
+
+    <string name="updates">Actualizaciones</string>
+    <string name="updates_desc">Comprueba automáticamente en GitHub Releases si hay una versión nueva de No-Scroller.</string>
+    <string name="auto_updates">Actualizaciones automáticas</string>
+    <string name="auto_updates_desc">Comprueba al abrir, descarga el APK nuevo y deja que Android te pida confirmar la instalación.</string>
+    <string name="check_updates">Comprobar ahora</string>
+    <string name="update_available">Hay una versión nueva disponible.</string>
+    <string name="update_checking">Buscando actualizaciones…</string>
+    <string name="update_downloading">Descargando actualización… %1$d%%</string>
+    <string name="update_ready_status">La actualización %1$s está lista para instalar.</string>
+    <string name="update_up_to_date">Tienes la última versión.</string>
+    <string name="update_ready_title">Actualización lista</string>
+    <string name="update_ready_body">Se ha descargado No-Scroller %1$s. Android te pedirá confirmar la instalación.</string>
+    <string name="update_install">Instalar actualización</string>
+    <string name="later">Más tarde</string>
+    <string name="update_check_failed">No se pudo comprobar si hay actualizaciones.</string>
+    <string name="update_download_failed">No se pudo descargar la actualización.</string>
+    <string name="update_signature_mismatch">Esta actualización está firmada con otra clave, así que Android no puede instalarla sobre la app actual. Descárgala de GitHub e instálala manualmente.</string>
+    <string name="update_invalid_apk">El archivo descargado no es un APK válido.</string>
+    <string name="update_older_apk">El APK de esta versión no es más reciente que la app instalada (no se aumentó el version code).</string>
+    <string name="update_no_installer">Ninguna app puede instalar paquetes en este dispositivo.</string>
+    <string name="update_allow_installs">Permite que No-Scroller instale apps desconocidas y vuelve a tocar Instalar actualización.</string>
+    <string name="open_release_page">Abrir página de la versión</string>
 </resources>

@@ -4,15 +4,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -25,17 +29,24 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.noscroller.app.MainViewModel
 import com.noscroller.app.R
+import com.noscroller.app.UpdateState
 import com.noscroller.app.data.SocialNetwork
 
 @Composable
-fun NoScrollerRoot(vm: MainViewModel) {
+fun NoScrollerRoot(
+    vm: MainViewModel,
+    onExitApp: () -> Unit = {},
+) {
     val context = LocalContext.current
     val dataReady by vm.dataReady.collectAsStateWithLifecycle()
     val locked by vm.locked.collectAsStateWithLifecycle()
     val pendingViewer by vm.pendingViewer.collectAsStateWithLifecycle()
     val pendingBrowser by vm.pendingBrowser.collectAsStateWithLifecycle()
+    val updateState by vm.updateState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val navController = rememberNavController()
+    var dismissedUpdateVersion by remember { mutableStateOf<String?>(null) }
+    var closingViewer by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         vm.messages.collect { message ->
@@ -62,6 +73,7 @@ fun NoScrollerRoot(vm: MainViewModel) {
 
     LaunchedEffect(pendingViewer) {
         if (pendingViewer != null) {
+            closingViewer = false
             navController.navigate("viewer") {
                 launchSingleTop = true
             }
@@ -175,8 +187,21 @@ fun NoScrollerRoot(vm: MainViewModel) {
                 ViewerScreen(
                     vm = vm,
                     onBack = {
-                        vm.closeViewer()
-                        navController.popBackStack()
+                        // ViewerScreen also calls onBack when its URL becomes
+                        // null. Guard against popping/destroying twice.
+                        if (!closingViewer) {
+                            closingViewer = true
+                            val external = vm.consumeExternalLaunch()
+                            vm.closeViewer()
+                            if (external) {
+                                // The link came from WhatsApp, a browser or
+                                // the share sheet: leave No-Scroller and
+                                // return there instead of the home menu.
+                                onExitApp()
+                            } else {
+                                navController.popBackStack()
+                            }
+                        }
                     },
                     onOpenBrowser = { network, url ->
                         vm.launchBrowser(network, url)
@@ -208,6 +233,36 @@ fun NoScrollerRoot(vm: MainViewModel) {
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding(),
+        )
+    }
+
+    val readyUpdate = updateState as? UpdateState.Ready
+    if (readyUpdate != null && dismissedUpdateVersion != readyUpdate.info.version) {
+        AlertDialog(
+            onDismissRequest = { dismissedUpdateVersion = readyUpdate.info.version },
+            title = { Text(stringResource(R.string.update_ready_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.update_ready_body,
+                        readyUpdate.info.version,
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = vm::installUpdate,
+                ) {
+                    Text(stringResource(R.string.update_install))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { dismissedUpdateVersion = readyUpdate.info.version },
+                ) {
+                    Text(stringResource(R.string.later))
+                }
+            },
         )
     }
 }
