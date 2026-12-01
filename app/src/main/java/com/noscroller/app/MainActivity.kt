@@ -6,6 +6,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.noscroller.app.ui.NoScrollerRoot
 import com.noscroller.app.ui.theme.NoScrollerTheme
 import com.noscroller.app.util.LocaleManager
@@ -19,7 +21,8 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         viewModel.handleIntent(intent)
         setContent {
-            NoScrollerTheme {
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
+            NoScrollerTheme(themeMode = settings.themeMode) {
                 NoScrollerRoot(
                     viewModel,
                     onExitApp = { finishAndRemoveTask() },

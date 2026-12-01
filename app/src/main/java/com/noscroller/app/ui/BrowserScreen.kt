@@ -5,6 +5,11 @@ import android.view.ViewTreeObserver
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,11 +30,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -241,6 +249,7 @@ fun BrowserScreen(
             account = account,
             accounts = accounts.filter { it.network == network },
             remainingMillis = tracker.remainingMillis,
+            budgetMillis = budgetMillis,
             running = tracker.running,
             blocked = tracker.blocked,
             onBack = onBack,
@@ -264,20 +273,35 @@ fun BrowserScreen(
         }
 
         if (!settings.hardLimits && tracker.blocked) {
-            Surface(color = MaterialTheme.colorScheme.errorContainer) {
+            ExpressiveCard(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
+                ),
+            ) {
                 Text(
                     text = stringResource(R.string.soft_limit_banner),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                 )
             }
         }
 
         if (pageError) {
-            Surface(color = MaterialTheme.colorScheme.errorContainer) {
+            ExpressiveCard(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
+                ),
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -287,7 +311,6 @@ fun BrowserScreen(
                     Text(
                         text = stringResource(R.string.no_internet),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(
@@ -326,6 +349,7 @@ private fun BrowserTopBar(
     account: Account,
     accounts: List<Account>,
     remainingMillis: Long,
+    budgetMillis: Long,
     running: Boolean,
     blocked: Boolean,
     onBack: () -> Unit,
@@ -337,20 +361,29 @@ private fun BrowserTopBar(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
         tonalElevation = 2.dp,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .height(58.dp)
-                .padding(horizontal = 4.dp),
+                .height(64.dp)
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
+            FilledTonalIconButton(
+                onClick = onBack,
+                shape = CircleShape,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+            ) {
                 Icon(Icons.Default.ArrowBack, contentDescription = stringResource(R.string.back))
             }
-            NetworkBadge(network, 32)
+            NetworkBadge(network, 36)
             Spacer(Modifier.width(9.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -370,12 +403,24 @@ private fun BrowserTopBar(
 
             TimerPill(
                 remainingMillis = remainingMillis,
+                progress = if (budgetMillis > 0) {
+                    remainingMillis.toFloat() / budgetMillis.toFloat()
+                } else {
+                    0f
+                },
                 running = running,
                 blocked = blocked,
             )
 
             Box {
-                IconButton(onClick = { onMenuOpenChange(true) }) {
+                FilledTonalIconButton(
+                    onClick = { onMenuOpenChange(true) },
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                ) {
                     Icon(Icons.Default.MoreVert, contentDescription = null)
                 }
                 DropdownMenu(
@@ -435,13 +480,14 @@ private fun BrowserTopBar(
 @Composable
 private fun TimerPill(
     remainingMillis: Long,
+    progress: Float,
     running: Boolean,
     blocked: Boolean,
 ) {
     val container = when {
         blocked -> MaterialTheme.colorScheme.errorContainer
         running -> MaterialTheme.colorScheme.primaryContainer
-        else -> MaterialTheme.colorScheme.surfaceVariant
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val content = when {
         blocked -> MaterialTheme.colorScheme.onErrorContainer
@@ -450,31 +496,43 @@ private fun TimerPill(
     }
     Surface(
         color = container,
-        shape = RoundedCornerShape(50),
+        contentColor = content,
+        shape = CircleShape,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .background(
-                        color = when {
-                            blocked -> MaterialTheme.colorScheme.error
-                            running -> MaterialTheme.colorScheme.primary
-                            else -> content.copy(alpha = 0.5f)
-                        },
-                        shape = CircleShape,
-                    ),
-            )
-            Text(
-                text = formatClock(remainingMillis),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = content,
-            )
+                modifier = Modifier.size(22.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(
+                    progress = { progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp,
+                    color = content,
+                    trackColor = content.copy(alpha = 0.18f),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .background(content, CircleShape),
+                )
+            }
+            AnimatedContent(
+                targetState = formatClock(remainingMillis),
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "timer",
+            ) { value ->
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = content,
+                )
+            }
         }
     }
 }
@@ -486,10 +544,7 @@ private fun LimitReachedOverlay(
     onBackHome: () -> Unit,
     onOpenInbox: () -> Unit,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
-    ) {
+    ExpressiveBackground {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -497,11 +552,11 @@ private fun LimitReachedOverlay(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            NetworkBadge(network, 58)
+            NetworkBadge(network, 72)
             Spacer(Modifier.height(22.dp))
             Text(
                 text = stringResource(R.string.limit_screen_title, networkDisplayName(network)),
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.headlineMedium,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             Spacer(Modifier.height(10.dp))
@@ -519,19 +574,17 @@ private fun LimitReachedOverlay(
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             Spacer(Modifier.height(26.dp))
-            Button(
+            ExpressiveButton(
+                text = stringResource(R.string.back_home),
                 onClick = onBackHome,
                 modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.back_home))
-            }
+            )
             Spacer(Modifier.height(8.dp))
-            TextButton(
+            ExpressiveOutlinedButton(
+                text = stringResource(R.string.saved_links),
                 onClick = onOpenInbox,
                 modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.saved_links))
-            }
+            )
         }
     }
 }

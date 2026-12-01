@@ -292,6 +292,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setThemeMode(themeMode: String) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(themeMode = themeMode) }
+        }
+    }
+
     fun setLimit(network: SocialNetwork, minutes: Int) {
         viewModelScope.launch {
             repository.updateSettings { settings ->

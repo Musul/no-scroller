@@ -4,10 +4,10 @@ Android app for **intentional social media use**: the home screen has no feed, e
 
 **APK:** [GitHub Releases](https://github.com/Musul/no-scroller/releases/latest)  
 **Package:** `com.noscroller.app`  
-**Version:** 1.5.1  
+**Version:** 1.6.0  
 **Min Android:** 8.0 (API 26)  
 **Target:** Android 16 (API 36)  
-**SHA-256:** `2A75420D0AA23DA0AD9C013959E3BD356C0309483AD5AEE66F0863AA892C0468`
+**SHA-256:** `9E660BD912819C0C39CE7A4DF7892E1532F92C505F5F546343827B3EFAD97063`
 
 > The APK is signed with the Android debug key so it is installable as a personal sideload. If you later install a build signed with a different key, uninstall the old one first.
 
@@ -15,15 +15,24 @@ Android app for **intentional social media use**: the home screen has no feed, e
 
 ## Install
 
-1. Download `NoScroller-1.5.1.apk` from [Releases](https://github.com/Musul/no-scroller/releases/latest).
+1. Download `NoScroller-1.6.0.apk` from [Releases](https://github.com/Musul/no-scroller/releases/latest).
 2. Allow installing unknown apps for the file manager/browser you use.
 3. Install it.
 
 Or with ADB:
 
 ```powershell
-adb install -r NoScroller-1.5.1.apk
+adb install -r NoScroller-1.6.0.apk
 ```
+
+### What changed in 1.6.0
+
+- **Material 3 Expressive redesign.** New bold typography, very rounded shapes, springy press animations, staggered cards, animated clocks and progress, and a custom navigation transition. The Home, Settings, Accounts, Inbox, Login, timed browser and single-post viewer were rebuilt around the same design system.
+- **AMOLED dark by default.** The app now uses a pure-black background and near-black surfaces by default, so OLED pixels stay off and the app uses less battery. Settings → Appearance switches between **AMOLED, Dark, Light and System**.
+- **Theme-aware system bars.** Status/navigation bar icons and content colors follow the selected theme; text outside cards is no longer black on black.
+- **Expressive single-post reader.** Larger rounded media card, caption card, pill buttons and a solid, status-bar-aware viewer bar.
+- **Animated navigation and lists.** Spring-based screen transitions, animated progress rings, theme previews and card press feedback.
+- All 1.5.1 fixes are included.
 
 ### What changed in 1.5.1
 

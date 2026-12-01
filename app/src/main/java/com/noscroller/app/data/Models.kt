@@ -73,6 +73,7 @@ data class SavedLink(
 @Serializable
 data class AppSettings(
     val language: String = "system",
+    val themeMode: String = "amoled",
     val limits: Map<String, Int> = defaultLimits(),
     val hardLimits: Boolean = true,
     val idleSeconds: Int = 10,

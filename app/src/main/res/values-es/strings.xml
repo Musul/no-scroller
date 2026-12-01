@@ -4,6 +4,10 @@
 
     <string name="home_title">No-Scroller</string>
     <string name="home_subtitle">Menos feed. Más intención.</string>
+    <string name="home_kicker">SOCIAL INTENCIONAL</string>
+    <string name="your_networks">Tus redes</string>
+    <string name="daily_budget">Presupuesto diario</string>
+    <string name="networks_count">%1$d redes</string>
     <string name="today">Hoy</string>
     <string name="time_left_today">Quedan %1$s hoy</string>
     <string name="used_today">%1$s usados</string>
@@ -124,6 +128,14 @@
     <string name="empty_inbox_desc">Los enlaces que abras o compartas con No-Scroller aparecerán aquí para verlos después, sin feed.</string>
     <string name="shared_from">Compartido %1$s</string>
 
+    <string name="settings_subtitle">Hazla tuya.</string>
+    <string name="appearance">Apariencia</string>
+    <string name="appearance_desc">Elige el aspecto. El negro AMOLED es el predeterminado y ahorra batería.</string>
+    <string name="theme_amoled">AMOLED</string>
+    <string name="theme_dark">Oscuro</string>
+    <string name="theme_light">Claro</string>
+    <string name="theme_system">Sistema</string>
+    <string name="theme_amoled_desc">AMOLED usa píxeles negros puros, que se apagan en pantallas OLED. El resto de la app sigue en modo oscuro.</string>
     <string name="language">Idioma</string>
     <string name="language_system">Predeterminado del sistema</string>
     <string name="language_english">English</string>

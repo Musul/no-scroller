@@ -1,5 +1,7 @@
 package com.noscroller.app.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,9 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -25,8 +28,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -68,89 +73,105 @@ fun AccountsScreen(
     var deleteTarget by remember { mutableStateOf<Account?>(null) }
     var credentialsTarget by remember { mutableStateOf<Account?>(null) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .navigationBarsPadding(),
-    ) {
-        ScreenTopBar(
-            title = networkDisplayName(network) + " · " + stringResource(R.string.accounts),
-            onBack = onBack,
-            actions = {
-                IconButton(onClick = { showAdd = true }) {
-                    Icon(Icons.Default.Add, contentDescription = stringResource(R.string.add_account))
-                }
-            },
-        )
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                start = 18.dp,
-                end = 18.dp,
-                top = 8.dp,
-                bottom = 36.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+    ExpressiveBackground {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding(),
         ) {
-            if (!SessionManager.profilesSupported()) {
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+            ScreenTopBar(
+                title = networkDisplayName(network),
+                subtitle = stringResource(R.string.accounts),
+                onBack = onBack,
+                actions = {
+                    FilledTonalIconButton(
+                        onClick = { showAdd = true },
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                         ),
-                        shape = RoundedCornerShape(18.dp),
                     ) {
-                        Text(
-                            text = stringResource(R.string.session_isolation_warning),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(14.dp),
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = stringResource(R.string.add_account),
+                        )
+                    }
+                },
+            )
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = 14.dp,
+                    bottom = 40.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (!SessionManager.profilesSupported()) {
+                    item {
+                        ExpressiveCard(
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.38f),
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.3f),
+                            ),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.session_isolation_warning),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (networkAccounts.isEmpty()) {
+                    item {
+                        EmptyState(
+                            title = stringResource(R.string.no_accounts),
+                            body = stringResource(R.string.no_accounts_desc),
+                        )
+                    }
+                    item {
+                        ExpressiveButton(
+                            text = stringResource(R.string.add_first_account),
+                            onClick = { showAdd = true },
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
-            }
 
-            if (networkAccounts.isEmpty()) {
-                item {
-                    EmptyState(
-                        title = stringResource(R.string.no_accounts),
-                        body = stringResource(R.string.no_accounts_desc),
-                    )
-                }
-                item {
-                    Button(
-                        onClick = { showAdd = true },
-                        modifier = Modifier.fillMaxWidth(),
+                itemsIndexed(networkAccounts, key = { _, account -> account.id }) { index, account ->
+                    StaggeredAppear(
+                        index = index,
+                        modifier = Modifier.animateItem(),
                     ) {
-                        Text(stringResource(R.string.add_first_account))
+                        AccountCard(
+                            account = account,
+                            onOpen = { onOpen(account) },
+                            onLogin = { onLogin(account) },
+                            onSetDefault = { vm.setDefaultAccount(account) },
+                            onEditCredentials = { credentialsTarget = account },
+                            onClearSession = {
+                                scope.launch { vm.clearSession(account) }
+                            },
+                            onDelete = { deleteTarget = account },
+                        )
                     }
                 }
-            }
 
-            items(networkAccounts, key = { it.id }) { account ->
-                AccountCard(
-                    account = account,
-                    onOpen = { onOpen(account) },
-                    onLogin = { onLogin(account) },
-                    onSetDefault = { vm.setDefaultAccount(account) },
-                    onEditCredentials = { credentialsTarget = account },
-                    onClearSession = {
-                        scope.launch { vm.clearSession(account) }
-                    },
-                    onDelete = { deleteTarget = account },
-                )
-            }
-
-            if (networkAccounts.isNotEmpty()) {
-                item {
-                    OutlinedButton(
-                        onClick = { showAdd = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.add_account))
+                if (networkAccounts.isNotEmpty()) {
+                    item {
+                        Spacer(Modifier.height(4.dp))
+                        ExpressiveButton(
+                            text = stringResource(R.string.add_account),
+                            onClick = { showAdd = true },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
@@ -289,13 +310,12 @@ private fun AccountCard(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
 
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ExpressiveCard(
+        onClick = if (account.loggedIn) onOpen else null,
     ) {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                NetworkBadge(account.network, 42)
+                NetworkBadge(account.network, 46)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -306,29 +326,47 @@ private fun AccountCard(
                         )
                         if (account.isDefault) {
                             Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.default_account),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+                            AccentPill(text = stringResource(R.string.default_account))
                         }
                     }
-                    Text(
-                        text = if (account.loggedIn) {
-                            stringResource(R.string.logged_in)
-                        } else {
-                            stringResource(R.string.not_logged_in)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (account.loggedIn) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(
+                                    if (account.loggedIn) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    androidx.compose.foundation.shape.CircleShape,
+                                ),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (account.loggedIn) {
+                                stringResource(R.string.logged_in)
+                            } else {
+                                stringResource(R.string.not_logged_in)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (account.loggedIn) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
                 }
                 Box {
-                    IconButton(onClick = { menuOpen = true }) {
+                    FilledTonalIconButton(
+                        onClick = { menuOpen = true },
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    ) {
                         Icon(Icons.Default.MoreVert, contentDescription = null)
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -365,21 +403,21 @@ private fun AccountCard(
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
+                ExpressiveButton(
+                    text = stringResource(R.string.open),
                     onClick = onOpen,
-                    modifier = Modifier.weight(1f),
                     enabled = account.loggedIn,
-                ) {
-                    Text(stringResource(R.string.open))
-                }
-                OutlinedButton(
+                    modifier = Modifier.weight(1f),
+                )
+                ExpressiveOutlinedButton(
+                    text = stringResource(
+                        if (account.loggedIn) R.string.re_login else R.string.login,
+                    ),
                     onClick = onLogin,
                     modifier = Modifier.weight(1f),
-                ) {
-                    Text(stringResource(if (account.loggedIn) R.string.re_login else R.string.login))
-                }
+                )
             }
         }
     }

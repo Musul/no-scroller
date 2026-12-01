@@ -5,6 +5,7 @@ import android.net.Uri
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -154,201 +156,214 @@ fun LoginScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        ScreenTopBar(
-            title = stringResource(R.string.login_title, networkDisplayName(account.network)),
-            onBack = onBack,
-            actions = {
-                TextButton(onClick = { desktopMode = !desktopMode }) {
-                    Text(
-                        text = stringResource(R.string.desktop_mode),
-                        color = if (desktopMode) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+    ExpressiveBackground {
+        Column(modifier = Modifier.fillMaxSize()) {
+            ScreenTopBar(
+                title = stringResource(R.string.login_title, networkDisplayName(account.network)),
+                subtitle = networkDisplayName(account.network),
+                onBack = onBack,
+                actions = {
+                    ExpressiveChip(
+                        label = stringResource(R.string.desktop_mode),
+                        selected = desktopMode,
+                        onClick = { desktopMode = !desktopMode },
                     )
-                }
-            },
-        )
-
-        if (loading) {
-            LinearProgressIndicator(
-                progress = { progress / 100f },
-                modifier = Modifier.fillMaxWidth(),
+                },
             )
-        }
 
-        errorText?.let {
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                shape = RoundedCornerShape(0.dp),
-            ) {
-                Row(
+            if (loading) {
+                LinearProgressIndicator(
+                    progress = { progress / 100f },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .height(4.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape),
+                )
+            }
+
+            errorText?.let {
+                ExpressiveCard(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
+                    ),
                 ) {
-                    Text(
-                        text = stringResource(R.string.network_unavailable),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = { webView.reload() }) {
-                        Text(stringResource(R.string.retry))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.network_unavailable),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { webView.reload() }) {
+                            Text(stringResource(R.string.retry))
+                        }
                     }
                 }
             }
-        }
 
-        if (account.network == SocialNetwork.INSTAGRAM) {
-            authErrorCode?.let { code ->
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = RoundedCornerShape(0.dp),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+            if (account.network == SocialNetwork.INSTAGRAM) {
+                authErrorCode?.let { code ->
+                    ExpressiveCard(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
+                        ),
                     ) {
-                        Text(
-                            text = stringResource(R.string.instagram_login_blocked_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                        Text(
-                            text = stringResource(R.string.instagram_login_blocked_body, code),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            TextButton(
-                                onClick = {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(
-                                                Intent.ACTION_VIEW,
-                                                Uri.parse("https://www.instagram.com/"),
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.instagram_login_blocked_title),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = stringResource(R.string.instagram_login_blocked_body, code),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                TextButton(
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(
+                                                    Intent.ACTION_VIEW,
+                                                    Uri.parse("https://www.instagram.com/"),
+                                                )
                                             )
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.open_in_browser),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            SessionManager.clearSession(account)
+                                            authErrorCode = null
+                                            webView.clearCache(true)
+                                            webView.clearFormData()
+                                            webView.clearHistory()
+                                            webView.loadUrl(initialUrl)
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.clear_session_retry),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        authErrorCode = null
+                                        webView.reload()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.retry),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(26.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+            ) {
+                key(webView) {
+                    AndroidView(
+                        factory = { webView },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(
+                    topStart = 28.dp,
+                    topEnd = 28.dp,
+                ),
+                tonalElevation = 2.dp,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.login_help),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = stringResource(R.string.login_blank_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (credentials != null &&
+                            (credentials.username.isNotBlank() || credentials.password.isNotBlank())
+                        ) {
+                            ExpressiveOutlinedButton(
+                                text = stringResource(R.string.fill_saved_login),
+                                onClick = {
+                                    fillCredentials(webView, credentials) { filled ->
+                                        vm.emitMessage(
+                                            if (filled) R.string.credentials_filled
+                                            else R.string.credentials_not_filled
                                         )
                                     }
                                 },
                                 modifier = Modifier.weight(1f),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.open_in_browser),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        SessionManager.clearSession(account)
-                                        authErrorCode = null
-                                        webView.clearCache(true)
-                                        webView.clearFormData()
-                                        webView.clearHistory()
-                                        webView.loadUrl(initialUrl)
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.clear_session_retry),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                            TextButton(
-                                onClick = {
-                                    authErrorCode = null
-                                    webView.reload()
-                                },
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.retry),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
+                            )
                         }
-                    }
-                }
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) {
-            key(webView) {
-                AndroidView(
-                    factory = { webView },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
-
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 3.dp,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.login_help),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = stringResource(R.string.login_blank_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (credentials != null &&
-                        (credentials.username.isNotBlank() || credentials.password.isNotBlank())
-                    ) {
-                        OutlinedButton(
+                        ExpressiveButton(
+                            text = stringResource(R.string.save_session),
                             onClick = {
-                                fillCredentials(webView, credentials) { filled ->
-                                    vm.emitMessage(
-                                        if (filled) R.string.credentials_filled
-                                        else R.string.credentials_not_filled
-                                    )
+                                scope.launch {
+                                    if (SessionManager.hasSession(account)) {
+                                        saveSession()
+                                    } else {
+                                        showNoSessionDialog = true
+                                    }
                                 }
                             },
                             modifier = Modifier.weight(1f),
-                        ) {
-                            Text(stringResource(R.string.fill_saved_login))
-                        }
-                    }
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                if (SessionManager.hasSession(account)) {
-                                    saveSession()
-                                } else {
-                                    showNoSessionDialog = true
-                                }
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(stringResource(R.string.save_session))
+                        )
                     }
                 }
             }

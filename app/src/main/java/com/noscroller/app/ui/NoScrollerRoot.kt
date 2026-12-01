@@ -1,12 +1,24 @@
 package com.noscroller.app.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -104,6 +116,29 @@ fun NoScrollerRoot(
             navController = navController,
             startDestination = "home",
             modifier = Modifier.fillMaxSize(),
+            enterTransition = {
+                fadeIn(tween(240)) +
+                    slideInHorizontally(
+                        animationSpec = tween(340, easing = FastOutSlowInEasing),
+                        initialOffsetX = { it / 9 },
+                    ) +
+                    scaleIn(initialScale = 0.975f, animationSpec = tween(300))
+            },
+            exitTransition = {
+                fadeOut(tween(140)) +
+                    scaleOut(targetScale = 0.985f, animationSpec = tween(180))
+            },
+            popEnterTransition = {
+                fadeIn(tween(220)) +
+                    scaleIn(initialScale = 0.975f, animationSpec = tween(280))
+            },
+            popExitTransition = {
+                fadeOut(tween(140)) +
+                    slideOutHorizontally(
+                        animationSpec = tween(240, easing = FastOutSlowInEasing),
+                        targetOffsetX = { it / 9 },
+                    )
+            },
         ) {
             composable("home") {
                 HomeScreen(
@@ -233,13 +268,23 @@ fun NoScrollerRoot(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding(),
-        )
+        ) { data ->
+            Snackbar(
+                snackbarData = data,
+                shape = RoundedCornerShape(20.dp),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                actionColor = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+        }
     }
 
     val readyUpdate = updateState as? UpdateState.Ready
     if (readyUpdate != null && dismissedUpdateVersion != readyUpdate.info.version) {
         AlertDialog(
             onDismissRequest = { dismissedUpdateVersion = readyUpdate.info.version },
+            shape = MaterialTheme.shapes.extraLarge,
             title = { Text(stringResource(R.string.update_ready_title)) },
             text = {
                 Text(

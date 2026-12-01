@@ -10,6 +10,7 @@ import android.net.Uri
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -45,8 +46,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -64,6 +67,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -399,6 +404,8 @@ private fun ViewerTopBar(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
+        tonalElevation = 2.dp,
     ) {
         Row(
             modifier = Modifier
@@ -416,16 +423,24 @@ private fun ViewerTopBar(
                         Modifier.statusBarsPadding()
                     }
                 )
-                .height(56.dp)
-                .padding(horizontal = 4.dp),
+                .height(64.dp)
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
+            FilledTonalIconButton(
+                onClick = onBack,
+                shape = CircleShape,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+            ) {
                 Icon(Icons.Default.ArrowBack, contentDescription = stringResource(R.string.back))
             }
             if (network != null) {
-                NetworkBadge(network, 30)
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
+                NetworkBadge(network, 34)
+                Spacer(Modifier.width(9.dp))
             }
             Column(Modifier.weight(1f)) {
                 Text(
@@ -443,7 +458,14 @@ private fun ViewerTopBar(
                 )
             }
             Box {
-                IconButton(onClick = { menuOpen = true }) {
+                FilledTonalIconButton(
+                    onClick = { menuOpen = true },
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                ) {
                     Icon(Icons.Default.MoreVert, contentDescription = null)
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -527,9 +549,32 @@ private fun ViewerError(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(text = "⚠", style = MaterialTheme.typography.displaySmall)
-        Spacer(Modifier.height(14.dp))
-        Text(text = title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+        Box(
+            modifier = Modifier
+                .size(84.dp)
+                .clip(RoundedCornerShape(30.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.24f),
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.10f),
+                        )
+                    )
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "!",
+                style = MaterialTheme.typography.displaySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        Spacer(Modifier.height(18.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center,
+        )
         Spacer(Modifier.height(8.dp))
         Text(
             text = body,
@@ -537,19 +582,25 @@ private fun ViewerError(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(20.dp))
-        Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.retry))
-        }
+        Spacer(Modifier.height(22.dp))
+        ExpressiveButton(
+            text = stringResource(R.string.retry),
+            onClick = onRetry,
+            modifier = Modifier.fillMaxWidth(),
+        )
         Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = onCleanView, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.try_clean_view))
-        }
+        ExpressiveOutlinedButton(
+            text = stringResource(R.string.try_clean_view),
+            onClick = onCleanView,
+            modifier = Modifier.fillMaxWidth(),
+        )
         Spacer(Modifier.height(8.dp))
         if (onOpenBrowser != null) {
-            OutlinedButton(onClick = onOpenBrowser, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.open_in_network))
-            }
+            ExpressiveOutlinedButton(
+                text = stringResource(R.string.open_in_network),
+                onClick = onOpenBrowser,
+                modifier = Modifier.fillMaxWidth(),
+            )
             Spacer(Modifier.height(8.dp))
         }
         TextButton(onClick = onCopy, modifier = Modifier.fillMaxWidth()) {
@@ -574,9 +625,30 @@ private fun UnsupportedContent(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (resolution.network != null) {
-            NetworkBadge(resolution.network, 56)
-            Spacer(Modifier.height(18.dp))
+            NetworkBadge(resolution.network, 68)
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(84.dp)
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f),
+                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.10f),
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "↗",
+                    style = MaterialTheme.typography.displaySmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                )
+            }
         }
+        Spacer(Modifier.height(18.dp))
         Text(
             text = stringResource(R.string.link_unsupported),
             style = MaterialTheme.typography.headlineSmall,
@@ -589,11 +661,13 @@ private fun UnsupportedContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(22.dp))
         if (onOpenBrowser != null) {
-            Button(onClick = onOpenBrowser, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.open_in_network))
-            }
+            ExpressiveButton(
+                text = stringResource(R.string.open_in_network),
+                onClick = onOpenBrowser,
+                modifier = Modifier.fillMaxWidth(),
+            )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = stringResource(R.string.open_in_network_desc),
@@ -602,9 +676,11 @@ private fun UnsupportedContent(
                 textAlign = TextAlign.Center,
             )
         } else {
-            Button(onClick = onOpenExternal, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.open_external))
-            }
+            ExpressiveButton(
+                text = stringResource(R.string.open_external),
+                onClick = onOpenExternal,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = onCopy, modifier = Modifier.fillMaxWidth()) {
@@ -712,15 +788,14 @@ private fun VideoContent(
                         style = MaterialTheme.typography.headlineSmall,
                     )
                     Spacer(Modifier.height(12.dp))
-                    Button(
+                    ExpressiveButton(
+                        text = stringResource(R.string.watch_again),
                         onClick = {
                             ended = false
                             exoPlayer.seekTo(0)
                             exoPlayer.play()
                         },
-                    ) {
-                        Text(stringResource(R.string.watch_again))
-                    }
+                    )
                 }
             }
         }
@@ -741,9 +816,10 @@ private fun VideoContent(
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(16.dp))
-                Button(onClick = onCleanView) {
-                    Text(stringResource(R.string.use_clean_view))
-                }
+                ExpressiveButton(
+                    text = stringResource(R.string.use_clean_view),
+                    onClick = onCleanView,
+                )
                 Spacer(Modifier.height(8.dp))
                 TextButton(onClick = onClose) {
                     Text(stringResource(R.string.close), color = Color.White)
@@ -760,16 +836,20 @@ private fun PostContent(
     onCopy: () -> Unit,
     onClose: () -> Unit,
 ) {
-    if (post.images.isNotEmpty()) {
-        val pagerState = rememberPagerState(pageCount = { post.images.size })
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 28.dp),
-        ) {
+    val pagerState = rememberPagerState(
+        pageCount = { post.images.size.coerceAtLeast(1) },
+    )
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp),
+    ) {
+        if (post.images.isNotEmpty()) {
             item {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .clip(RoundedCornerShape(28.dp))
                         .aspectRatio(4f / 5f)
                         .background(Color.Black),
                 ) {
@@ -788,7 +868,10 @@ private fun PostContent(
                         Row(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .padding(bottom = 12.dp),
+                                .padding(bottom = 14.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.38f))
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             repeat(post.images.size) { index ->
@@ -809,125 +892,64 @@ private fun PostContent(
                     }
                 }
             }
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (!post.title.isNullOrBlank() || !post.author.isNullOrBlank()) {
-                        Column {
+        }
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                if (!post.title.isNullOrBlank() || !post.author.isNullOrBlank()) {
+                    Column {
+                        Text(
+                            text = post.title ?: post.author.orEmpty(),
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
+                        if (!post.author.isNullOrBlank() && post.author != post.title) {
                             Text(
-                                text = post.title ?: post.author.orEmpty(),
-                                style = MaterialTheme.typography.titleLarge,
+                                text = post.author,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            if (!post.author.isNullOrBlank() && post.author != post.title) {
-                                Text(
-                                    text = post.author,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
                         }
                     }
-                    if (!post.text.isNullOrBlank()) {
+                }
+                if (!post.text.isNullOrBlank()) {
+                    ExpressiveCard {
                         Text(
                             text = post.text,
                             style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.padding(18.dp),
                         )
-                    }
-                    if (post.images.size > 1) {
-                        Text(
-                            text = stringResource(R.string.carousel_hint, post.images.size),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Button(
-                        onClick = onOpenPost,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(stringResource(R.string.view_comments))
-                    }
-                    OutlinedButton(
-                        onClick = onCopy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(stringResource(R.string.copy_link))
-                    }
-                    TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.close))
                     }
                 }
-            }
-        }
-        return
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            start = 18.dp,
-            end = 18.dp,
-            top = 12.dp,
-            bottom = 28.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        if (!post.title.isNullOrBlank() || !post.author.isNullOrBlank()) {
-            item {
-                Column {
+                if (post.images.size > 1) {
                     Text(
-                        text = post.title ?: post.author.orEmpty(),
-                        style = MaterialTheme.typography.titleLarge,
+                        text = stringResource(R.string.carousel_hint, post.images.size),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (!post.author.isNullOrBlank() && post.author != post.title) {
-                        Text(
-                            text = post.author,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
-            }
-        }
-        if (!post.text.isNullOrBlank()) {
-            item {
-                Text(
-                    text = post.text,
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-            }
-        }
-        items(post.images) { imageUrl ->
-            AsyncImage(
-                model = imageUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(18.dp)),
-            )
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
+                ExpressiveButton(
+                    text = stringResource(
+                        if (post.images.isNotEmpty()) {
+                            R.string.view_comments
+                        } else {
+                            R.string.open_post
+                        }
+                    ),
                     onClick = onOpenPost,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(stringResource(R.string.open_post))
-                }
-                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                ExpressiveOutlinedButton(
+                    text = stringResource(R.string.copy_link),
                     onClick = onCopy,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(stringResource(R.string.copy_link))
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.close))
                 }
-            }
-            Spacer(Modifier.height(4.dp))
-            TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.close))
             }
         }
     }
@@ -942,6 +964,7 @@ private fun PostDetailsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
         title = {
             Text(
                 text = post.title ?: post.author ?: stringResource(R.string.post_details),
@@ -1269,10 +1292,12 @@ private fun CleanPostScreen(
     } else {
         Column(modifier = Modifier.fillMaxSize()) {
             ScreenTopBar(
-                title = if (network != null) {
-                    networkDisplayName(network) + " · " + stringResource(R.string.single_post_mode)
-                } else {
+                title = network?.let { networkDisplayName(it) }
+                    ?: stringResource(R.string.single_post_mode),
+                subtitle = if (network != null) {
                     stringResource(R.string.single_post_mode)
+                } else {
+                    null
                 },
                 onBack = onClose,
                 actions = {
@@ -1287,7 +1312,14 @@ private fun CleanPostScreen(
                         }
                     }
                     Box {
-                        IconButton(onClick = { menuOpen = true }) {
+                        FilledTonalIconButton(
+                            onClick = { menuOpen = true },
+                            shape = CircleShape,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                        ) {
                             Icon(Icons.Default.MoreVert, contentDescription = null)
                         }
                         DropdownMenu(
@@ -1328,14 +1360,21 @@ private fun CleanPostScreen(
                     }
                 },
             )
-            Surface(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)) {
+            ExpressiveCard(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                ),
+            ) {
                 Text(
                     text = stringResource(R.string.interact_note),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                 )
             }
             if (progress in 1..99) {
@@ -1343,11 +1382,19 @@ private fun CleanPostScreen(
                     progress = { progress / 100f },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(2.dp),
+                        .height(3.dp),
                 )
             }
             if (error != null) {
-                Surface(color = MaterialTheme.colorScheme.errorContainer) {
+                ExpressiveCard(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
+                    ),
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1357,7 +1404,6 @@ private fun CleanPostScreen(
                         Text(
                             text = stringResource(R.string.network_unavailable),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(onClick = { webView.reload() }) {
@@ -1366,12 +1412,19 @@ private fun CleanPostScreen(
                     }
                 }
             }
-            AndroidView(
-                factory = { webView },
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
-            )
+                    .weight(1f)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+            ) {
+                AndroidView(
+                    factory = { webView },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }
