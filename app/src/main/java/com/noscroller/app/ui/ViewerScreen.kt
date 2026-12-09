@@ -95,19 +95,19 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.noscroller.app.MainViewModel
 import com.noscroller.app.R
-import com.noscroller.app.data.Account
 import com.noscroller.app.data.SocialNetwork
 import com.noscroller.app.links.LinkParser
 import com.noscroller.app.links.LinkResolution
-import com.noscroller.app.web.SessionManager
+import com.noscroller.app.usage.UsageTracker
+import com.noscroller.app.web.NoLoginPolicy
 import com.noscroller.app.web.SinglePostPolicy
 import com.noscroller.app.web.configureWebView
+import com.noscroller.app.web.defaultUserAgent
 import com.noscroller.app.web.dismissChromeOverlays
 import com.noscroller.app.web.exitFullscreenMedia
 import com.noscroller.app.web.injectCleanView
 import com.noscroller.app.web.injectFullscreenMedia
 import com.noscroller.app.web.loadAfterLayout
-import com.noscroller.app.web.mobileUserAgent
 import com.noscroller.app.web.probeFullscreenMedia
 import com.noscroller.app.web.probePageContent
 import com.noscroller.app.web.probePageVideo
@@ -118,9 +118,11 @@ import kotlinx.coroutines.delay
 fun ViewerScreen(
     vm: MainViewModel,
     onBack: () -> Unit,
-    onOpenBrowser: (SocialNetwork, String) -> Unit,
+    onOpenInBrowser: (SocialNetwork, String) -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val settings by vm.settings.collectAsStateWithLifecycle()
     val urlState by vm.activeViewerUrl.collectAsStateWithLifecycle()
     if (urlState.isNullOrBlank()) {
         LaunchedEffect(Unit) { onBack() }
@@ -142,6 +144,60 @@ fun ViewerScreen(
 
     val network = remember(url) {
         LinkParser.networkFor(url)
+    }
+
+    // Time spent reading a single post counts against the network's budget, so
+    // the viewer cannot become a way around the daily limit.
+    val tracker = remember(url, network) {
+        network?.let {
+            UsageTracker(
+                network = it,
+                budgetMillis = vm.budgetMillis(it),
+                initialUsedMillis = vm.usedToday(it),
+                recordUsage = vm::recordUsage,
+            )
+        }
+    }
+
+    // Only a post that is actually on screen counts against the budget. Error
+    // and "not a single post" screens are free, otherwise a mistyped link would
+    // eat the daily limit.
+    val counting = resolution is LinkResolution.Video ||
+        resolution is LinkResolution.Post ||
+        resolution is LinkResolution.Web
+
+    LaunchedEffect(tracker) {
+        while (true) {
+            delay(1_000L)
+            tracker?.tick()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, tracker, counting) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> if (counting) tracker?.start()
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> tracker?.stop()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (counting && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            tracker?.start()
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            tracker?.stop()
+        }
+    }
+
+    if (settings.hardLimits && tracker?.blocked == true && network != null) {
+        LockedScreen(
+            network = network,
+            limitMinutes = settings.limitFor(network),
+            onBackHome = onBack,
+        )
+        return
     }
 
     LaunchedEffect(url, retryToken) {
@@ -173,10 +229,10 @@ fun ViewerScreen(
     LaunchedEffect(fallbackUrl) {
         val target = fallbackUrl ?: return@LaunchedEffect
         fallbackUrl = null
-        vm.emitMessage(R.string.opening_timed_browser)
+        vm.emitMessage(R.string.opening_browser_tab)
         val fallbackNetwork = LinkParser.networkFor(target) ?: network
         if (fallbackNetwork != null) {
-            onOpenBrowser(fallbackNetwork, target)
+            onOpenInBrowser(fallbackNetwork, target)
         } else {
             runCatching {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
@@ -189,9 +245,8 @@ fun ViewerScreen(
             startUrl = cleanWebUrl,
             sourceUrl = cleanWebSource,
             network = network,
-            account = network?.let { vm.accountFor(it) },
             onClose = { showCleanWeb = false },
-            onOpenBrowser = { n, target -> onOpenBrowser(n, target) },
+            onOpenInBrowser = { n, target -> onOpenInBrowser(n, target) },
             onFallback = { target -> fallbackUrl = target },
             startFullscreen = cleanWebFullscreen,
             fallbackUrl = cleanWebFallback,
@@ -216,26 +271,19 @@ fun ViewerScreen(
     }
 
     if (!loading && current is LinkResolution.Web) {
-        val webAccount = current.network?.let { vm.accountFor(it) }
-        // A logged-in session can render the real post page, where comments
-        // and the full carousel live. Logged-out users keep the embed, which
-        // is more reliable. TikTok always keeps its clean embed.
-        val preferSource = webAccount?.loggedIn == true &&
-            (current.network == SocialNetwork.INSTAGRAM ||
-                current.network == SocialNetwork.FACEBOOK ||
-                current.network == SocialNetwork.X)
+        // Anonymous by design: the embed page is the public surface, and the
+        // post page itself answers with a login wall for a logged-out client.
         CleanPostScreen(
-            startUrl = if (preferSource) current.sourceUrl else current.url,
+            startUrl = current.url,
             sourceUrl = current.sourceUrl,
             network = current.network,
-            account = webAccount,
             onClose = onBack,
-            onOpenBrowser = { n, target -> onOpenBrowser(n, target) },
+            onOpenInBrowser = { n, target -> onOpenInBrowser(n, target) },
             onFallback = { target -> fallbackUrl = target },
             // Never force a single image to fill the screen: image posts and
             // carousels must stay scrollable so the caption and comments show.
             startFullscreen = false,
-            fallbackUrl = if (preferSource) current.url else null,
+            fallbackUrl = null,
         )
         return
     }
@@ -274,7 +322,7 @@ fun ViewerScreen(
                         }
                     },
                     onOpenBrowser = if (resolvedNetwork != null) {
-                        { onOpenBrowser(resolvedNetwork, url) }
+                        { onOpenInBrowser(resolvedNetwork, url) }
                     } else null,
                     canOpenPost = current is LinkResolution.Video ||
                         current is LinkResolution.Post ||
@@ -291,7 +339,7 @@ fun ViewerScreen(
                         onRetry = { retryToken++ },
                         onCleanView = { openCleanWeb(url, url, fullscreen = false) },
                         onOpenBrowser = if (network != null) {
-                            { onOpenBrowser(network, url) }
+                            { onOpenInBrowser(network, url) }
                         } else null,
                         onCopy = ::copyLink,
                     )
@@ -317,7 +365,7 @@ fun ViewerScreen(
                     current is LinkResolution.Unsupported -> UnsupportedContent(
                         resolution = current,
                         onOpenBrowser = if (current.network != null) {
-                            { onOpenBrowser(current.network, current.sourceUrl) }
+                            { onOpenInBrowser(current.network, current.sourceUrl) }
                         } else null,
                         onOpenExternal = {
                             runCatching {
@@ -334,7 +382,7 @@ fun ViewerScreen(
                         onCleanView = {
                             openCleanWeb(current.sourceUrl, current.sourceUrl, fullscreen = false)
                         },
-                        onOpenBrowser = network?.let { { onOpenBrowser(it, current.sourceUrl) } },
+                        onOpenBrowser = network?.let { { onOpenInBrowser(it, current.sourceUrl) } },
                         onCopy = ::copyLink,
                     )
                 }
@@ -353,7 +401,7 @@ fun ViewerScreen(
                         openCleanWeb(video?.embedUrl ?: overlaySource, overlaySource)
                     },
                     onOpenBrowser = if (resolvedNetwork != null) {
-                        { onOpenBrowser(resolvedNetwork, url) }
+                        { onOpenInBrowser(resolvedNetwork, url) }
                     } else null,
                     canOpenPost = true,
                     modifier = Modifier.align(Alignment.TopCenter),
@@ -709,7 +757,7 @@ private fun VideoContent(
         val headers = video.headers
         val dataSourceFactory = DefaultHttpDataSource.Factory()
             .setDefaultRequestProperties(headers)
-            .setUserAgent(headers["User-Agent"] ?: mobileUserAgent(context))
+            .setUserAgent(headers["User-Agent"] ?: defaultUserAgent(context))
         val sourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
         ExoPlayer.Builder(context, sourceFactory).build().apply {
             setMediaItem(MediaItem.fromUri(video.mediaUrl))
@@ -1022,9 +1070,8 @@ private fun CleanPostScreen(
     startUrl: String,
     sourceUrl: String,
     network: SocialNetwork?,
-    account: Account?,
     onClose: () -> Unit,
-    onOpenBrowser: ((SocialNetwork, String) -> Unit)? = null,
+    onOpenInBrowser: ((SocialNetwork, String) -> Unit)? = null,
     onFallback: (String) -> Unit = {},
     startFullscreen: Boolean = true,
     fallbackUrl: String? = null,
@@ -1079,10 +1126,8 @@ private fun CleanPostScreen(
     DisposableEffect(webView) {
         configureWebView(
             webView = webView,
-            account = account,
-            desktopMode = false,
             tracking = null,
-            policy = SinglePostPolicy(sourceUrl),
+            policy = NoLoginPolicy(SinglePostPolicy(sourceUrl)),
             onPageStarted = {
                 progress = 0
                 error = null
@@ -1166,9 +1211,6 @@ private fun CleanPostScreen(
     }
 
     LaunchedEffect(webView, startUrl) {
-        if (!SessionManager.profilesSupported() && account != null) {
-            SessionManager.restoreFallback(context, account)
-        }
         webView.loadAfterLayout(startUrl)
     }
 
@@ -1237,12 +1279,12 @@ private fun CleanPostScreen(
                                 setFullscreenMediaFit(webView, fillScreen)
                             },
                         )
-                        if (network != null && onOpenBrowser != null) {
+                        if (network != null && onOpenInBrowser != null) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.open_in_network)) },
                                 onClick = {
                                     menuOpen = false
-                                    onOpenBrowser(network, sourceUrl)
+                                    onOpenInBrowser(network, sourceUrl)
                                 },
                             )
                         }
@@ -1333,12 +1375,12 @@ private fun CleanPostScreen(
                                     if (webView.url != sourceUrl) webView.loadUrl(sourceUrl)
                                 },
                             )
-                            if (network != null && onOpenBrowser != null) {
+                            if (network != null && onOpenInBrowser != null) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.open_in_network)) },
                                     onClick = {
                                         menuOpen = false
-                                        onOpenBrowser(network, sourceUrl)
+                                        onOpenInBrowser(network, sourceUrl)
                                     },
                                 )
                             }

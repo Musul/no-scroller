@@ -61,14 +61,12 @@ import java.time.LocalDate
 fun HomeScreen(
     vm: MainViewModel,
     onOpenNetwork: (SocialNetwork) -> Unit,
-    onManageAccounts: (SocialNetwork) -> Unit,
     onOpenInbox: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenLink: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val accounts by vm.accounts.collectAsStateWithLifecycle()
     val usage by vm.usage.collectAsStateWithLifecycle()
     val links by vm.links.collectAsStateWithLifecycle()
     val today = LocalDate.now().toString()
@@ -150,7 +148,6 @@ fun HomeScreen(
                 items = SocialNetwork.entries,
                 key = { _, network -> network.key },
             ) { index, network ->
-                val networkAccounts = accounts.filter { it.network == network }
                 val limitMillis = settings.limitFor(network) * 60_000L
                 val used = if (usage.date == today) usage.usedMillis(network) else 0L
                 val remaining = (limitMillis - used).coerceAtLeast(0L)
@@ -162,14 +159,11 @@ fun HomeScreen(
                 StaggeredAppear(index + 2) {
                     NetworkCard(
                         network = network,
-                        accountCount = networkAccounts.size,
-                        accountLabel = (networkAccounts.firstOrNull { it.isDefault }
-                            ?: networkAccounts.firstOrNull())?.label,
                         remaining = remaining,
                         limitMinutes = settings.limitFor(network),
                         progress = fraction,
+                        blocked = settings.hardLimits && used >= limitMillis,
                         onClick = { onOpenNetwork(network) },
-                        onManage = { onManageAccounts(network) },
                     )
                 }
             }
@@ -354,13 +348,11 @@ private fun TimerHeroCard(
 @Composable
 private fun NetworkCard(
     network: SocialNetwork,
-    accountCount: Int,
-    accountLabel: String?,
     remaining: Long,
     limitMinutes: Int,
     progress: Float,
+    blocked: Boolean,
     onClick: () -> Unit,
-    onManage: () -> Unit,
 ) {
     val brand = networkBrandColor(network)
     ExpressiveCard(onClick = onClick) {
@@ -374,9 +366,15 @@ private fun NetworkCard(
                         style = MaterialTheme.typography.titleLarge,
                     )
                     Text(
-                        text = accountLabel ?: stringResource(R.string.no_accounts),
+                        text = stringResource(
+                            if (blocked) R.string.card_closed else R.string.card_anonymous,
+                        ),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (blocked) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -402,22 +400,18 @@ private fun NetworkCard(
             )
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onManage) {
-                    Text(stringResource(R.string.open_accounts))
+                if (blocked) {
+                    AccentPill(
+                        text = stringResource(R.string.limit_reached),
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
                 Spacer(Modifier.weight(1f))
-                if (accountCount > 1) {
-                    AccentPill(
-                        text = stringResource(R.string.account_count, accountCount),
-                        color = brand,
-                    )
-                } else {
-                    Text(
-                        text = "›",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    text = "›",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

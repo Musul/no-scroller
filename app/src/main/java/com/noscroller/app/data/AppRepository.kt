@@ -38,10 +38,6 @@ class AppRepository(context: Context) {
         decode(prefs[Keys.settings], AppSettings())
     }
 
-    val accounts: Flow<List<Account>> = safeData.map { prefs ->
-        decode(prefs[Keys.accounts], emptyList<Account>())
-    }
-
     val links: Flow<List<SavedLink>> = safeData.map { prefs ->
         decode(prefs[Keys.links], emptyList<SavedLink>())
     }
@@ -57,58 +53,12 @@ class AppRepository(context: Context) {
         }
     }
 
-    suspend fun upsertAccount(account: Account) {
-        dataStore.edit { prefs ->
-            val current = decode(prefs[Keys.accounts], emptyList<Account>())
-            val updated = if (current.any { it.id == account.id }) {
-                current.map { if (it.id == account.id) account else it }
-            } else {
-                current + account
-            }
-            prefs[Keys.accounts] = json.encodeToString(updated)
-        }
-    }
-
-    suspend fun updateAccount(accountId: String, transform: (Account) -> Account) {
-        dataStore.edit { prefs ->
-            val current = decode(prefs[Keys.accounts], emptyList<Account>())
-            prefs[Keys.accounts] = json.encodeToString(
-                current.map { if (it.id == accountId) transform(it) else it }
-            )
-        }
-    }
-
-    suspend fun setDefaultAccount(accountId: String) {
-        dataStore.edit { prefs ->
-            val current = decode(prefs[Keys.accounts], emptyList<Account>())
-            val target = current.firstOrNull { it.id == accountId } ?: return@edit
-            prefs[Keys.accounts] = json.encodeToString(
-                current.map { account ->
-                    if (account.network == target.network) {
-                        account.copy(isDefault = account.id == accountId)
-                    } else {
-                        account
-                    }
-                }
-            )
-        }
-    }
-
-    suspend fun deleteAccount(accountId: String) {
-        dataStore.edit { prefs ->
-            val current = decode(prefs[Keys.accounts], emptyList<Account>())
-            val removed = current.firstOrNull { it.id == accountId }
-            val remaining = current.filterNot { it.id == accountId }
-            val normalized = if (removed != null && removed.isDefault) {
-                val replacement = remaining.firstOrNull { it.network == removed.network }
-                remaining.map { account ->
-                    if (account.id == replacement?.id) account.copy(isDefault = true) else account
-                }
-            } else {
-                remaining
-            }
-            prefs[Keys.accounts] = json.encodeToString(normalized)
-        }
+    /**
+     * Removes the account list written by builds that still had a login flow.
+     * No-Scroller no longer stores accounts at all.
+     */
+    suspend fun clearLegacyAccounts() {
+        dataStore.edit { prefs -> prefs.remove(Keys.accounts) }
     }
 
     suspend fun addLink(link: SavedLink) {

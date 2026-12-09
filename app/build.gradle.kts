@@ -13,8 +13,8 @@ android {
         applicationId = "com.noscroller.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.6.1"
+        versionCode = 11
+        versionName = "2.0.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -78,6 +78,7 @@ dependencies {
 
     implementation("androidx.datastore:datastore-preferences:1.1.6")
     implementation("androidx.webkit:webkit:1.13.0")
+    implementation("androidx.browser:browser:1.8.0")
 
     implementation("androidx.media3:media3-exoplayer:1.7.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.7.1")

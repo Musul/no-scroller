@@ -8,6 +8,7 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.noscroller.app.tabs.TabSession
 import com.noscroller.app.ui.NoScrollerRoot
 import com.noscroller.app.ui.theme.NoScrollerTheme
 import com.noscroller.app.util.LocaleManager
@@ -29,6 +30,13 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Being back in No-Scroller means the browser tab session is over: the
+        // service persists the elapsed time and drops the overlay.
+        TabSession.end(this)
     }
 
     override fun onNewIntent(intent: Intent) {

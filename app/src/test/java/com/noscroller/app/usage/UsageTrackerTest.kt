@@ -13,38 +13,32 @@ class UsageTrackerTest {
     private fun tracker(
         budget: Long = 10_000L,
         initialUsed: Long = 0L,
-        idle: Long = 5_000L,
     ) = UsageTracker(
         network = SocialNetwork.TIKTOK,
         budgetMillis = budget,
         initialUsedMillis = initialUsed,
-        idleMillis = idle,
         recordUsage = { _, millis -> recorded = millis },
         clock = { now },
     )
 
     @Test
-    fun countsOnlyWhileActiveAndPersistsOnPause() {
+    fun countsWallClockWhileStarted() {
         val tracker = tracker()
-        tracker.setResumed(true)
-        tracker.markActivity()
-        tracker.tick()
-        tracker.tick()
+        tracker.start()
+        now = 3_000L
         tracker.tick()
         assertEquals(3_000L, tracker.usedMillis)
         assertTrue(tracker.running)
 
-        tracker.setResumed(false)
+        tracker.stop()
         assertEquals(3_000L, recorded)
         assertFalse(tracker.running)
     }
 
     @Test
-    fun pausesAfterIdleTimeout() {
+    fun doesNotCountWhileStopped() {
         val tracker = tracker()
-        tracker.setResumed(true)
-        tracker.markActivity()
-        now = 6_000L
+        now = 5_000L
         tracker.tick()
         assertEquals(0L, tracker.usedMillis)
         assertFalse(tracker.running)
@@ -53,14 +47,15 @@ class UsageTrackerTest {
     @Test
     fun stopsAtBudgetAndBlocks() {
         val tracker = tracker(budget = 2_000L)
-        tracker.setResumed(true)
-        tracker.markActivity()
-        tracker.tick()
+        tracker.start()
+        now = 5_000L
         tracker.tick()
         assertTrue(tracker.blocked)
         assertEquals(2_000L, tracker.usedMillis)
         assertEquals(0L, tracker.remainingMillis)
         assertEquals(2_000L, recorded)
+
+        now = 9_000L
         tracker.tick()
         assertEquals(2_000L, tracker.usedMillis)
     }
@@ -70,5 +65,14 @@ class UsageTrackerTest {
         val tracker = tracker(budget = 1_000L, initialUsed = 1_000L)
         assertTrue(tracker.blocked)
         assertEquals(0L, tracker.remainingMillis)
+    }
+
+    @Test
+    fun persistsEveryFiveSeconds() {
+        val tracker = tracker()
+        tracker.start()
+        now = 6_000L
+        tracker.tick()
+        assertEquals(6_000L, recorded)
     }
 }

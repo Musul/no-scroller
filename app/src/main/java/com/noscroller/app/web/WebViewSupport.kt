@@ -6,12 +6,11 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.os.Build
 import android.os.Message
-import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import android.webkit.SslErrorHandler
@@ -27,14 +26,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.doOnLayout
-import androidx.webkit.UserAgentMetadata
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
-import com.noscroller.app.BuildConfig
-import com.noscroller.app.data.Account
-import com.noscroller.app.data.SavedCredentials
 import com.noscroller.app.data.SocialNetwork
-import org.json.JSONObject
+import com.noscroller.app.links.LinkParser
 
 interface UrlPolicy {
     fun allow(url: String): Boolean
@@ -46,11 +41,58 @@ object AllowAllPolicy : UrlPolicy {
 }
 
 /**
+ * Login, sign-up, recovery, challenge and OAuth URLs.
+ *
+ * No-Scroller never authenticates. Letting a login page load inside the app's
+ * WebView is exactly what got accounts flagged: an app-owned embedded browser
+ * that signs in, plus session cookies the app can read afterwards. Blocking
+ * these URLs is what keeps the app anonymous, and it is the reason the app can
+ * never get an account suspended.
+ */
+object AuthUrls {
+    private val segments = setOf(
+        "login", "log-in", "signin", "sign-in", "sign_in", "signup", "sign-up",
+        "register", "authorize", "oauth", "oauth2", "auth", "challenge",
+        "checkpoint", "recover", "recovery", "resetpassword", "reset-password",
+        "password", "passwd", "2fa", "mfa", "otp", "captcha", "consent",
+    )
+
+    private val prefixes = listOf(
+        "/accounts/login", "/accounts/password", "/accounts/confirm",
+        "/accounts/security", "/i/flow/login", "/login.php", "/dialog/oauth",
+        "/login/device-based",
+    )
+
+    private val hosts = setOf(
+        "accounts.google.com", "appleid.apple.com", "login.microsoftonline.com",
+        "login.live.com", "id.atlassian.com",
+    )
+
+    fun isAuthUrl(url: String): Boolean {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase().orEmpty()
+        if (hosts.any { host == it || host.endsWith(".$it") }) return true
+        val path = uri.path?.lowercase().orEmpty()
+        if (prefixes.any { path.startsWith(it) }) return true
+        return path.split('/').any { it in segments }
+    }
+}
+
+/** Wraps another policy and additionally refuses every authentication URL. */
+class NoLoginPolicy(private val delegate: UrlPolicy) : UrlPolicy {
+    override fun allow(url: String): Boolean {
+        if (url == "about:blank") return true
+        if (AuthUrls.isAuthUrl(url)) return false
+        return delegate.allow(url)
+    }
+}
+
+/**
  * Allows only the single post being viewed. The feed, profiles and home pages are blocked,
  * while likes, comments and other XHR interactions keep working inside the post.
  */
 class SinglePostPolicy(sourceUrl: String) : UrlPolicy {
-    private val network = SessionManager.networkFromUrl(sourceUrl)
+    private val network = LinkParser.networkFor(sourceUrl)
     private val uri = runCatching { Uri.parse(sourceUrl) }.getOrNull()
     private val host = uri?.host?.lowercase().orEmpty()
     private val path = uri?.path.orEmpty()
@@ -147,8 +189,6 @@ class SinglePostPolicy(sourceUrl: String) : UrlPolicy {
 
 fun configureWebView(
     webView: WebView,
-    account: Account?,
-    desktopMode: Boolean,
     tracking: ((String) -> Unit)? = null,
     policy: UrlPolicy = AllowAllPolicy,
     onPageStarted: (String) -> Unit = {},
@@ -158,10 +198,6 @@ fun configureWebView(
     onProgress: (Int) -> Unit = {},
     onTitle: (String) -> Unit = {},
 ) {
-    if (BuildConfig.DEBUG) {
-        WebView.setWebContentsDebuggingEnabled(true)
-    }
-
     // Compose's AndroidView defaults to WRAP_CONTENT. With WRAP_CONTENT, WebView
     // reports 0px for dynamic viewport units (100dvh/100svh), which collapses
     // modern login pages such as X and TikTok into a blank screen.
@@ -169,8 +205,6 @@ fun configureWebView(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.MATCH_PARENT,
     )
-
-    SessionManager.applyProfile(webView, account)
 
     @SuppressLint("SetJavaScriptEnabled")
     val settings = webView.settings
@@ -190,7 +224,6 @@ fun configureWebView(
     settings.allowFileAccess = false
     settings.allowContentAccess = false
     settings.cacheMode = WebSettings.LOAD_DEFAULT
-    applyChromeIdentity(settings, desktopMode)
     if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
         runCatching { WebSettingsCompat.setSafeBrowsingEnabled(settings, true) }
     }
@@ -198,16 +231,11 @@ fun configureWebView(
     webView.setBackgroundColor(Color.TRANSPARENT)
     webView.isHorizontalScrollBarEnabled = false
     webView.overScrollMode = android.view.View.OVER_SCROLL_NEVER
-    val cookieManager = SessionManager.cookieManager(account)
+    // No-Scroller is anonymous: it uses the WebView's own cookie jar and never
+    // creates a session, a per-account profile or a stored login.
+    val cookieManager = CookieManager.getInstance()
     cookieManager.setAcceptCookie(true)
     cookieManager.setAcceptThirdPartyCookies(webView, true)
-    if (BuildConfig.DEBUG) {
-        Log.d(
-            "NoScroller",
-            "WebView cookies: profile=${SessionManager.profilesSupported()} " +
-                "3pc=${cookieManager.acceptThirdPartyCookies(webView)}",
-        )
-    }
 
     if (tracking != null) {
         webView.addJavascriptInterface(
@@ -228,8 +256,6 @@ fun configureWebView(
     )
 
     webView.webChromeClient = SocialChromeClient(
-        account = account,
-        desktopMode = desktopMode,
         onProgress = onProgress,
         onTitle = onTitle,
         onBlocked = onBlocked,
@@ -294,8 +320,6 @@ private class SocialWebViewClient(
 }
 
 private class SocialChromeClient(
-    private val account: Account?,
-    private val desktopMode: Boolean,
     private val onProgress: (Int) -> Unit,
     private val onTitle: (String) -> Unit,
     private val onBlocked: (String) -> Unit,
@@ -330,7 +354,6 @@ private class SocialChromeClient(
         val context = view.context
         val popup = WebView(context)
         copySettings(popup)
-        SessionManager.applyProfile(popup, account)
 
         popup.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -512,8 +535,7 @@ private class SocialChromeClient(
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        applyChromeIdentity(settings, desktopMode)
-        val cookieManager = SessionManager.cookieManager(account)
+        val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(target, true)
         target.setBackgroundColor(Color.BLACK)
@@ -531,97 +553,17 @@ fun WebView.loadAfterLayout(url: String) {
 }
 
 /**
- * Instagram and other Meta properties reject logins when the WebView identifies
- * itself as "Android WebView" in the User-Agent client hints, even if the legacy
- * User-Agent string has been cleaned. Keep the UA string and the client hints
- * consistent with a regular mobile Chrome build.
+ * The real User-Agent of this device's WebView.
+ *
+ * Older builds rewrote it to look like Chrome and rewrote the client hints too.
+ * That never worked: the rest of the fingerprint (TLS stack, header order,
+ * JavaScript environment, platform) still said "app-owned WebView", so every
+ * request carried a contradiction, which is one of the reasons accounts got
+ * flagged. The app now sends the honest WebView User-Agent, and the HTTP client
+ * uses the same string so both requests look like the same client.
  */
-private fun applyChromeIdentity(settings: WebSettings, desktopMode: Boolean) {
-    val fullVersion = webViewChromeVersion(settings)
-    val major = fullVersion.substringBefore('.')
-    val model = Build.MODEL.orEmpty().replace(Regex("[;()]"), " ").trim().ifBlank { "Android" }
-    val androidVersion = Build.VERSION.RELEASE.orEmpty().ifBlank { "14" }
-
-    settings.userAgentString = if (desktopMode) {
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-            "(KHTML, like Gecko) Chrome/$major.0.0.0 Safari/537.36"
-    } else {
-        "Mozilla/5.0 (Linux; Android $androidVersion; $model) AppleWebKit/537.36 " +
-            "(KHTML, like Gecko) Chrome/$major.0.0.0 Mobile Safari/537.36"
-    }
-
-    if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) return
-    runCatching {
-        val brands = listOf(
-            UserAgentMetadata.BrandVersion.Builder()
-                .setBrand("Chromium")
-                .setMajorVersion(major)
-                .setFullVersion(fullVersion)
-                .build(),
-            UserAgentMetadata.BrandVersion.Builder()
-                .setBrand("Not.A/Brand")
-                .setMajorVersion("24")
-                .setFullVersion("24.0.0.0")
-                .build(),
-            UserAgentMetadata.BrandVersion.Builder()
-                .setBrand("Google Chrome")
-                .setMajorVersion(major)
-                .setFullVersion(fullVersion)
-                .build(),
-        )
-        val metadata = if (desktopMode) {
-            UserAgentMetadata.Builder()
-                .setBrandVersionList(brands)
-                .setFullVersion(fullVersion)
-                .setPlatform("Windows")
-                .setPlatformVersion("10.0.0")
-                .setArchitecture("x86")
-                .setModel("")
-                .setMobile(false)
-                .setBitness(64)
-                .setWow64(false)
-                .build()
-        } else {
-            UserAgentMetadata.Builder()
-                .setBrandVersionList(brands)
-                .setFullVersion(fullVersion)
-                .setPlatform("Android")
-                .setPlatformVersion(androidVersion)
-                .setArchitecture(chromeArchitecture())
-                .setModel(Build.MODEL.orEmpty())
-                .setMobile(true)
-                .setBitness(if (Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()) 64 else 32)
-                .setWow64(false)
-                .build()
-        }
-        WebSettingsCompat.setUserAgentMetadata(settings, metadata)
-    }
-}
-
-private fun chromeArchitecture(): String = when {
-    Build.SUPPORTED_ABIS.any { it == "arm64-v8a" } -> "arm64"
-    Build.SUPPORTED_ABIS.any { it == "armeabi-v7a" } -> "arm"
-    Build.SUPPORTED_ABIS.any { it == "x86_64" } -> "x86"
-    Build.SUPPORTED_ABIS.any { it == "x86" } -> "x86"
-    else -> ""
-}
-
-private fun webViewChromeVersion(settings: WebSettings): String {
-    val default = runCatching { settings.userAgentString }.getOrNull().orEmpty()
-    return Regex("Chrome/([0-9][0-9.]+)").find(default)?.groupValues?.getOrNull(1)
-        ?: "158.0.0.0"
-}
-
-fun mobileUserAgent(context: Context): String {
-    val default = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull().orEmpty()
-    val fullVersion = Regex("Chrome/([0-9][0-9.]+)").find(default)?.groupValues?.getOrNull(1)
-        ?: "158.0.0.0"
-    val major = fullVersion.substringBefore('.')
-    val model = Build.MODEL.orEmpty().replace(Regex("[;()]"), " ").trim().ifBlank { "Android" }
-    val androidVersion = Build.VERSION.RELEASE.orEmpty().ifBlank { "14" }
-    return "Mozilla/5.0 (Linux; Android $androidVersion; $model) AppleWebKit/537.36 " +
-        "(KHTML, like Gecko) Chrome/$major.0.0.0 Mobile Safari/537.36"
-}
+fun defaultUserAgent(context: Context): String =
+    runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull().orEmpty()
 
 fun injectTracking(webView: WebView) {
     webView.evaluateJavascript(TRACKING_JS, null)
@@ -657,52 +599,6 @@ fun dismissTikTokAppPrompt(webView: WebView) {
         """.trimIndent(),
         null,
     )
-}
-
-fun fillCredentials(webView: WebView, credentials: SavedCredentials, onResult: (Boolean) -> Unit) {
-    val user = JSONObject.quote(credentials.username)
-    val pass = JSONObject.quote(credentials.password)
-    val script = """
-        (function() {
-          try {
-            const user = $user;
-            const pass = $pass;
-            const visible = (el) => !!el && (el.offsetWidth > 0 || el.offsetHeight > 0);
-            const setValue = (el, value) => {
-              if (!el) return false;
-              const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-              const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-              if (setter) setter.call(el, value); else el.value = value;
-              el.dispatchEvent(new Event('input', { bubbles: true }));
-              el.dispatchEvent(new Event('change', { bubbles: true }));
-              return true;
-            };
-            const find = (selectors) => selectors
-              .map((s) => Array.from(document.querySelectorAll(s)).find(visible))
-              .find(Boolean);
-            let filled = false;
-            if (user) {
-              const userEl = find([
-                'input[type="email"]', 'input[name="email"]', 'input[name="username"]',
-                'input[name="user"]', 'input[autocomplete="username"]',
-                'input[type="text"]'
-              ]);
-              if (userEl) filled = setValue(userEl, user) || filled;
-            }
-            if (pass) {
-              const passEl = find([
-                'input[type="password"]', 'input[name="password"]',
-                'input[name="pass"]', 'input[autocomplete="current-password"]'
-              ]);
-              if (passEl) filled = setValue(passEl, pass) || filled;
-            }
-            return filled;
-          } catch (e) { return false; }
-        })();
-    """.trimIndent()
-    webView.evaluateJavascript(script) { result ->
-        onResult(result?.contains("true") == true)
-    }
 }
 
 fun injectCleanView(webView: WebView) {

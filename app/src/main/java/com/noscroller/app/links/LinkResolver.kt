@@ -2,10 +2,15 @@ package com.noscroller.app.links
 
 import com.noscroller.app.data.SocialNetwork
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -13,8 +18,19 @@ import org.jsoup.nodes.Document
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+/**
+ * Resolves a single post into something the app can show without a login.
+ *
+ * Two rules shape this class:
+ *
+ * 1. **It never sends an account cookie.** Older builds replayed the session
+ *    cookie of the logged-in account from this HTTP client. That is the exact
+ *    shape of session hijacking, and it is what got accounts locked.
+ * 2. **It stays on public surfaces.** Embed endpoints, public pages and public
+ *    resolvers only, one request per link, rate limited, with a short cache.
+ */
 class LinkResolver(
-    private val cookieProvider: suspend (SocialNetwork, String) -> String? = { _, _ -> null },
+    private val userAgent: String,
     private val usePublicResolvers: Boolean = true,
 ) {
     private val client = OkHttpClient.Builder()
@@ -27,15 +43,51 @@ class LinkResolver(
 
     private data class Page(val finalUrl: String, val html: String)
 
+    private data class Cached(val resolution: LinkResolution, val at: Long)
+
+    private val cacheLock = Mutex()
+    private val cache = LinkedHashMap<String, Cached>()
+
+    /**
+     * Anonymous cookies only: whatever the servers set during this resolution.
+     * No-Scroller never has an account cookie to put here, which is the whole
+     * point of the anonymous architecture.
+     */
     private val responseCookies = mutableMapOf<String, MutableMap<String, String>>()
+
+    private val gate = Mutex()
+    private val lastHitAt = mutableMapOf<String, Long>()
 
     suspend fun resolve(rawUrl: String): LinkResolution = withContext(Dispatchers.IO) {
         val normalized = LinkParser.normalize(rawUrl)
             ?: return@withContext LinkResolution.Failure(rawUrl, "Invalid link")
-        try {
+        cached(normalized)?.let { return@withContext it }
+        val resolution = try {
             resolveInternal(normalized)
         } catch (error: Exception) {
             LinkResolution.Failure(normalized, error.message ?: "Could not resolve link")
+        }
+        remember(normalized, resolution)
+        resolution
+    }
+
+    private suspend fun cached(url: String): LinkResolution? = cacheLock.withLock {
+        val entry = cache[url] ?: return@withLock null
+        if (System.currentTimeMillis() - entry.at > CACHE_TTL_MS) {
+            cache.remove(url)
+            return@withLock null
+        }
+        entry.resolution
+    }
+
+    private suspend fun remember(url: String, resolution: LinkResolution) {
+        if (resolution is LinkResolution.Failure) return
+        cacheLock.withLock {
+            cache[url] = Cached(resolution, System.currentTimeMillis())
+            while (cache.size > MAX_CACHE_ENTRIES) {
+                val oldest = cache.keys.firstOrNull() ?: break
+                cache.remove(oldest)
+            }
         }
     }
 
@@ -59,7 +111,7 @@ class LinkResolver(
         }
 
         if (!LinkParser.isSinglePost(url) || isShortLink(url)) {
-            val redirected = resolveRedirect(url, network)
+            val redirected = resolveRedirect(url)
             if (redirected != null && redirected != url) {
                 url = redirected
                 network = LinkParser.networkFor(url) ?: network
@@ -85,21 +137,19 @@ class LinkResolver(
         val embed = "https://platform.twitter.com/embed/Tweet.html?id=$statusId&dnt=true"
 
         if (usePublicResolvers) {
-            fetchPage("https://api.fxtwitter.com/status/$statusId", null, sendCookies = false)
-                ?.let { page ->
-                    runCatching { JSONObject(page.html) }.getOrNull()
-                        ?.let { parseFxTweet(it, postUrl, embed) }
-                        ?.let { return it }
-                }
-            fetchPage("https://api.vxtwitter.com/Twitter/status/$statusId", null, sendCookies = false)
-                ?.let { page ->
-                    runCatching { JSONObject(page.html) }.getOrNull()
-                        ?.let { parseVxTweet(it, postUrl, embed) }
-                        ?.let { return it }
-                }
+            fetchPage("https://api.fxtwitter.com/status/$statusId")?.let { page ->
+                runCatching { JSONObject(page.html) }.getOrNull()
+                    ?.let { parseFxTweet(it, postUrl, embed) }
+                    ?.let { return it }
+            }
+            fetchPage("https://api.vxtwitter.com/Twitter/status/$statusId")?.let { page ->
+                runCatching { JSONObject(page.html) }.getOrNull()
+                    ?.let { parseVxTweet(it, postUrl, embed) }
+                    ?.let { return it }
+            }
         }
 
-        val page = fetchPage(postUrl, SocialNetwork.X, sendCookies = true)
+        val page = fetchPage(postUrl)
             ?: return LinkResolution.Web(postUrl, embed, SocialNetwork.X, "X post", embed = true)
         val doc = Jsoup.parse(page.html, page.finalUrl)
         val video = metaContent(doc, "og:video:secure_url")
@@ -145,7 +195,7 @@ class LinkResolver(
         val author = when {
             authorName != null && authorHandle != null -> "$authorName (@$authorHandle)"
             authorName != null -> authorName
-            else -> authorHandle
+            else -> null
         }
         val media = tweet.optJSONObject("media")
         val videos = mutableListOf<String>()
@@ -157,8 +207,7 @@ class LinkResolver(
             for (i in 0 until array.length()) {
                 val item = array.optJSONObject(i) ?: continue
                 val type = item.optString("type").lowercase()
-                val mediaUrl = item.optString("url").takeIf { it.isNotBlank() }
-                if (mediaUrl == null) continue
+                val mediaUrl = item.optString("url").takeIf { it.isNotBlank() } ?: continue
                 if (type == "video" || type == "gif" || looksLikeVideo(mediaUrl)) {
                     videos += normalizeMediaUrl(mediaUrl)
                     if (thumbnail == null) {
@@ -190,7 +239,7 @@ class LinkResolver(
             return LinkResolution.Post(
                 sourceUrl = postUrl,
                 network = SocialNetwork.X,
-                title = author ?: "X post",
+                title = author,
                 text = text,
                 author = author,
                 images = photos.distinct().take(10),
@@ -201,7 +250,7 @@ class LinkResolver(
             return LinkResolution.Post(
                 sourceUrl = postUrl,
                 network = SocialNetwork.X,
-                title = author ?: "X post",
+                title = author,
                 text = text,
                 author = author,
                 images = emptyList(),
@@ -214,11 +263,11 @@ class LinkResolver(
     private fun parseVxTweet(json: JSONObject, postUrl: String, embed: String): LinkResolution? {
         val text = json.optString("tweetText").takeIf { it.isNotBlank() }
         val authorName = json.optString("user_name").takeIf { it.isNotBlank() }
-        val handle = json.optString("user_screen_name").takeIf { it.isNotBlank() }
+        val authorHandle = json.optString("user_screen_name").takeIf { it.isNotBlank() }
         val author = when {
-            authorName != null && handle != null -> "$authorName (@$handle)"
+            authorName != null && authorHandle != null -> "$authorName (@$authorHandle)"
             authorName != null -> authorName
-            else -> handle
+            else -> null
         }
         val videos = mutableListOf<String>()
         val photos = mutableListOf<String>()
@@ -247,6 +296,7 @@ class LinkResolver(
                 else photos += normalizeMediaUrl(mediaUrl)
             }
         }
+
         if (videos.isNotEmpty()) {
             return LinkResolution.Video(
                 sourceUrl = postUrl,
@@ -263,7 +313,7 @@ class LinkResolver(
             return LinkResolution.Post(
                 sourceUrl = postUrl,
                 network = SocialNetwork.X,
-                title = author ?: "X post",
+                title = author,
                 text = text,
                 author = author,
                 images = photos.distinct().take(10),
@@ -274,7 +324,7 @@ class LinkResolver(
             return LinkResolution.Post(
                 sourceUrl = postUrl,
                 network = SocialNetwork.X,
-                title = author ?: "X post",
+                title = author,
                 text = text,
                 author = author,
                 images = emptyList(),
@@ -293,7 +343,7 @@ class LinkResolver(
             else -> "https://www.tiktok.com/video/$videoId"
         }
         val embed = videoId?.let { "https://www.tiktok.com/embed/v2/$it?lang=en" }
-        val page = fetchPage(postUrl, SocialNetwork.TIKTOK, sendCookies = true)
+        val page = fetchPage(postUrl)
             ?: return videoFallback(postUrl, embed, SocialNetwork.TIKTOK, "TikTok video")
 
         val parsed = parseTikTok(page.html, page.finalUrl)
@@ -369,6 +419,12 @@ class LinkResolver(
         )
     }
 
+    /**
+     * Instagram is the reason this class exists in this shape: a logged-out
+     * mobile client gets a login wall on the post page, so the embed page is the
+     * only public surface. It carries the media and the caption, which is all
+     * the single-post viewer needs.
+     */
     private suspend fun resolveInstagram(url: String): LinkResolution {
         val match = Regex("/(p|reel|tv)/([A-Za-z0-9_-]+)").find(url)
             ?: return LinkResolution.Unsupported(url, SocialNetwork.INSTAGRAM, "not_single_post")
@@ -376,92 +432,98 @@ class LinkResolver(
         val code = match.groupValues[2]
         val postUrl = "https://www.instagram.com/$type/$code/"
         val embed = "https://www.instagram.com/$type/$code/embed/captioned/"
-        val page = fetchPage(postUrl, SocialNetwork.INSTAGRAM, sendCookies = true)
-            ?: return LinkResolution.Web(postUrl, embed, SocialNetwork.INSTAGRAM, "Instagram post")
 
-        val doc = Jsoup.parse(page.html, page.finalUrl)
-        val metaVideo = metaContent(doc, "og:video")
-            ?: metaContent(doc, "og:video:secure_url")
-        val metaImage = metaContent(doc, "og:image")
-        val title = metaContent(doc, "og:title")
-        val description = metaContent(doc, "og:description")
-        val videoCandidates = linkedSetOf<String>()
-        val imageCandidates = linkedSetOf<String>()
-        if (metaVideo != null) videoCandidates += metaVideo
-        if (metaImage != null) imageCandidates += metaImage
+        val page = fetchPage(embed)
+        if (page != null) {
+            val doc = Jsoup.parse(page.html, page.finalUrl)
+            val title = metaContent(doc, "og:title")
+            val description = metaContent(doc, "og:description")
+            val videoCandidates = linkedSetOf<String>()
+            val imageCandidates = linkedSetOf<String>()
 
-        val videoKeys = setOf("video_url", "video_versions", "video_urls")
-        val imageKeys = setOf("display_url", "image_versions2", "image_url")
-        doc.select("script").forEach { script ->
-            val raw = script.data()
-            if (raw.length < 20) return@forEach
-            if (!raw.contains("video_url") && !raw.contains("display_url") &&
-                !raw.contains("image_versions2") && !raw.contains("video_versions")
-            ) {
-                return@forEach
+            metaContent(doc, "og:video")?.let { videoCandidates += it }
+            metaContent(doc, "og:video:secure_url")?.let { videoCandidates += it }
+            metaContent(doc, "og:image")?.let { imageCandidates += it }
+
+            val videoKeys = setOf("video_url", "video_versions", "video_urls", "playable_url")
+            val imageKeys = setOf("display_url", "image_versions2", "image_url", "src")
+            doc.select("script").forEach { script ->
+                val raw = script.data()
+                if (raw.length < 20) return@forEach
+                if (!raw.contains("video_url") && !raw.contains("display_url") &&
+                    !raw.contains("image_versions2") && !raw.contains("video_versions")
+                ) {
+                    return@forEach
+                }
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                if (json != null) {
+                    collectJsonCandidates(json, videoKeys, videoCandidates)
+                    collectJsonCandidates(json, imageKeys, imageCandidates)
+                }
             }
-            val json = runCatching { JSONObject(raw) }.getOrNull()
-            if (json != null) {
-                collectJsonCandidates(json, videoKeys, videoCandidates)
-                collectJsonCandidates(json, imageKeys, imageCandidates)
+
+            val videoRegex = Regex("\"(?:video_url|playable_url)\"\\s*:\\s*\"([^\"]+)\"")
+            videoRegex.findAll(page.html).forEach { videoCandidates += unescape(it.groupValues[1]) }
+            val imageRegex = Regex("\"(?:display_url|thumbnail_src)\"\\s*:\\s*\"([^\"]+)\"")
+            imageRegex.findAll(page.html).forEach { imageCandidates += unescape(it.groupValues[1]) }
+
+            // The embed page renders the media as plain HTML rather than JSON.
+            doc.select("video[src]").forEach { videoCandidates += it.attr("src") }
+            doc.select("video source[src]").forEach { videoCandidates += it.attr("src") }
+            doc.select("img.EmbeddedMediaImage[src], img[src]").forEach {
+                imageCandidates += it.attr("src")
             }
+
+            val videoUrl = videoCandidates
+                .map(::normalizeMediaUrl)
+                .firstOrNull { it.startsWith("https://") && !looksLikeImage(it) }
+                ?: videoCandidates.map(::normalizeMediaUrl).firstOrNull(::looksLikeVideo)
+            val images = imageCandidates
+                .map(::normalizeMediaUrl)
+                .filter { looksLikeImage(it) && !it.contains("profile_pic") && !it.contains("/rsrc.php/") }
+                .distinct()
+                .take(10)
+
+            if (videoUrl != null) {
+                return LinkResolution.Video(
+                    sourceUrl = postUrl,
+                    mediaUrl = videoUrl,
+                    network = SocialNetwork.INSTAGRAM,
+                    title = title,
+                    author = title?.substringBefore(" on Instagram")?.takeIf { it.isNotBlank() },
+                    thumbnail = images.firstOrNull(),
+                    headers = mediaHeaders(SocialNetwork.INSTAGRAM, videoUrl),
+                    embedUrl = embed,
+                )
+            }
+            if (images.isNotEmpty()) {
+                return LinkResolution.Post(
+                    sourceUrl = postUrl,
+                    network = SocialNetwork.INSTAGRAM,
+                    title = title,
+                    text = description,
+                    author = null,
+                    images = images,
+                    embedUrl = embed,
+                )
+            }
+            return LinkResolution.Web(postUrl, embed, SocialNetwork.INSTAGRAM, title)
         }
 
-        val videoRegex = Regex("\"(?:video_url|playable_url)\"\\s*:\\s*\"([^\"]+)\"")
-        videoRegex.findAll(page.html).forEach { videoCandidates += unescape(it.groupValues[1]) }
-        val imageRegex = Regex("\"(?:display_url|thumbnail_src|src)\"\\s*:\\s*\"([^\"]+)\"")
-        imageRegex.findAll(page.html).forEach { imageCandidates += unescape(it.groupValues[1]) }
-
-        val videoUrl = videoCandidates
-            .map(::normalizeMediaUrl)
-            .firstOrNull { it.startsWith("https://") && !looksLikeImage(it) }
-            ?: videoCandidates.map(::normalizeMediaUrl).firstOrNull(::looksLikeVideo)
-        val images = imageCandidates
-            .map(::normalizeMediaUrl)
-            .filter { looksLikeImage(it) && !it.contains("profile_pic") && !it.contains("/rsrc.php/") }
-            .distinct()
-            .take(10)
-
-        if (videoUrl != null) {
-            return LinkResolution.Video(
-                sourceUrl = postUrl,
-                mediaUrl = videoUrl,
-                network = SocialNetwork.INSTAGRAM,
-                title = title,
-                author = title?.substringBefore(" on Instagram")?.takeIf { it.isNotBlank() },
-                thumbnail = images.firstOrNull(),
-                headers = mediaHeaders(SocialNetwork.INSTAGRAM, videoUrl),
-                embedUrl = embed,
-            )
-        }
-        if (images.isNotEmpty()) {
-            return LinkResolution.Post(
-                sourceUrl = postUrl,
-                network = SocialNetwork.INSTAGRAM,
-                title = title,
-                text = description,
-                author = null,
-                images = images,
-                embedUrl = embed,
-            )
-        }
-        return LinkResolution.Web(postUrl, embed, SocialNetwork.INSTAGRAM, title)
+        return LinkResolution.Web(postUrl, embed, SocialNetwork.INSTAGRAM, "Instagram post")
     }
 
     private suspend fun resolveFacebook(url: String): LinkResolution {
-        val page = fetchPage(url, SocialNetwork.FACEBOOK, sendCookies = true)
-            ?: return facebookWebFallback(url, null)
-        // Share links (facebook.com/share/v/…) redirect to the canonical post.
-        // Keep the canonical URL so the single-post policy can recognise it.
+        val page = fetchPage(url)
+            ?: return LinkResolution.Web(url, facebookPluginUrl(url), SocialNetwork.FACEBOOK, null)
         val postUrl = canonicalFacebookUrl(url, page.finalUrl)
         val doc = Jsoup.parse(page.html, page.finalUrl)
         val title = metaContent(doc, "og:title")
         val description = metaContent(doc, "og:description")
-        val metaVideo = metaContent(doc, "og:video")
-            ?: metaContent(doc, "og:video:secure_url")
         val metaImage = metaContent(doc, "og:image")
         val candidates = linkedSetOf<String>()
-        if (metaVideo != null) candidates += metaVideo
+        metaContent(doc, "og:video")?.let { candidates += it }
+        metaContent(doc, "og:video:secure_url")?.let { candidates += it }
 
         val videoKeys = setOf(
             "playable_url", "playable_url_quality_hd", "browser_native_hd_url",
@@ -512,7 +574,7 @@ class LinkResolver(
                 embedUrl = facebookPluginUrl(postUrl),
             )
         }
-        return facebookWebFallback(postUrl, title)
+        return LinkResolution.Web(postUrl, facebookPluginUrl(postUrl), SocialNetwork.FACEBOOK, title)
     }
 
     private fun canonicalFacebookUrl(original: String, finalUrl: String): String {
@@ -528,14 +590,15 @@ class LinkResolver(
         return if (looksLikePost) clean else original
     }
 
-    private fun facebookWebFallback(url: String, title: String?): LinkResolution {
-        val plugin = facebookPluginUrl(url)
-        return LinkResolution.Web(url, plugin, SocialNetwork.FACEBOOK, title)
-    }
-
     private fun facebookPluginUrl(url: String): String {
         val encoded = URLEncoder.encode(url, "UTF-8")
-        return "https://www.facebook.com/plugins/video.php?href=$encoded&show_text=false&width=640&autoplay=true"
+        val isVideo = url.contains("/reel/") || url.contains("/videos/") ||
+            url.contains("/watch") || url.contains("/share/v/")
+        return if (isVideo) {
+            "https://www.facebook.com/plugins/video.php?href=$encoded&show_text=false&width=640&autoplay=true"
+        } else {
+            "https://www.facebook.com/plugins/post.php?href=$encoded&show_text=true&width=500"
+        }
     }
 
     private fun videoFallback(
@@ -551,13 +614,13 @@ class LinkResolver(
         }
     }
 
-    private suspend fun resolveRedirect(url: String, network: SocialNetwork): String? {
-        val page = fetchPage(url, network, sendCookies = true, readBody = true) ?: return null
+    private suspend fun resolveRedirect(url: String): String? {
+        val page = fetchPage(url, readBody = true) ?: return null
         if (page.finalUrl != url) return page.finalUrl
         val doc = runCatching { Jsoup.parse(page.html, page.finalUrl) }.getOrNull() ?: return null
         // Only trust an explicit canonical/og:url. A bare regex over the HTML
         // picks the first asset (favicon, icon, CDN image) on profile pages
-        // and would send the timed browser to a random .webp instead.
+        // and would send the viewer to a random .webp instead.
         return doc.selectFirst("meta[property=og:url]")?.attr("content")
             ?.takeIf { it.startsWith("http") }
             ?: doc.selectFirst("link[rel=canonical]")?.attr("href")
@@ -571,45 +634,50 @@ class LinkResolver(
             host == "fb.watch" || host == "fb.me" || host == "ig.me"
     }
 
-    private suspend fun fetchPage(
-        url: String,
-        network: SocialNetwork?,
-        sendCookies: Boolean,
-        readBody: Boolean = true,
-    ): Page? {
+    /**
+     * One request, no cookies from any account, rate limited per host, with a
+     * single retry when the server asks for a pause.
+     */
+    private suspend fun fetchPage(url: String, readBody: Boolean = true): Page? {
+        val host = url.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
+        throttle(host)
+
         val builder = Request.Builder()
             .url(url)
-            .header("User-Agent", if (network == SocialNetwork.INSTAGRAM) DESKTOP_UA else MOBILE_UA)
+            .header("User-Agent", userAgent)
             .header(
                 "Accept",
                 "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
             )
             .header("Accept-Language", "en-US,en;q=0.9,es;q=0.8")
-            .header("Cache-Control", "no-cache")
         val jarCookies = url.toHttpUrlOrNull()?.let(::cookieHeaderFor).orEmpty()
-        val accountCookies = if (sendCookies && network != null) {
-            runCatching { cookieProvider(network, url) }.getOrNull().orEmpty()
-        } else {
-            ""
-        }
-        val cookieHeader = listOf(accountCookies, jarCookies)
-            .filter { it.isNotBlank() }
-            .distinct()
-            .joinToString("; ")
-        if (cookieHeader.isNotBlank()) {
-            builder.header("Cookie", cookieHeader)
-        }
-        client.newCall(builder.build()).execute().use { response ->
-            saveCookies(response.request.url, response.headers)
-            val body = if (readBody) response.body?.string() else null
-            val finalUrl = response.request.url.toString()
-            if (!readBody) return Page(finalUrl, "")
-            if (body.isNullOrBlank()) return null
-            return Page(finalUrl, body)
+        if (jarCookies.isNotBlank()) builder.header("Cookie", jarCookies)
+
+        val request = builder.build()
+
+        var attempt = 0
+        while (true) {
+            val response: Response = client.newCall(request).execute()
+            if (response.code == 429 && attempt == 0) {
+                val retryAfter = response.header("Retry-After")?.toLongOrNull()?.times(1_000L)
+                    ?: RETRY_FALLBACK_MS
+                response.close()
+                delay(retryAfter.coerceIn(1_000L, MAX_RETRY_DELAY_MS))
+                attempt++
+                continue
+            }
+            response.use {
+                saveCookies(it.request.url, it.headers)
+                val body = if (readBody) it.body?.string() else null
+                val finalUrl = it.request.url.toString()
+                if (!readBody) return Page(finalUrl, "")
+                if (body.isNullOrBlank()) return null
+                return Page(finalUrl, body)
+            }
         }
     }
 
-    private fun saveCookies(url: okhttp3.HttpUrl, headers: okhttp3.Headers) {
+    private fun saveCookies(url: HttpUrl, headers: okhttp3.Headers) {
         headers.values("Set-Cookie").forEach { raw ->
             val parts = raw.split(';')
             val pair = parts.firstOrNull()?.trim().orEmpty()
@@ -629,7 +697,7 @@ class LinkResolver(
         }
     }
 
-    private fun cookieHeaderFor(url: okhttp3.HttpUrl): String {
+    private fun cookieHeaderFor(url: HttpUrl): String {
         val host = url.host.lowercase()
         val pairs = linkedSetOf<String>()
         responseCookies.forEach { (domain, cookies) ->
@@ -640,8 +708,29 @@ class LinkResolver(
         return pairs.joinToString("; ")
     }
 
+    private suspend fun throttle(host: String) {
+        if (host.isBlank()) return
+        gate.withLock {
+            val now = System.currentTimeMillis()
+            val last = lastHitAt[host] ?: 0L
+            val wait = MIN_HOST_INTERVAL_MS - (now - last)
+            if (wait > 0L) delay(wait)
+            lastHitAt[host] = System.currentTimeMillis()
+        }
+    }
+
     private fun mediaHeaders(network: SocialNetwork, mediaUrl: String): Map<String, String> {
-        val headers = headersFor(network).toMutableMap()
+        val referer = when (network) {
+            SocialNetwork.X -> "https://x.com/"
+            SocialNetwork.TIKTOK -> "https://www.tiktok.com/"
+            SocialNetwork.INSTAGRAM -> "https://www.instagram.com/"
+            SocialNetwork.FACEBOOK -> "https://www.facebook.com/"
+        }
+        val headers = mutableMapOf(
+            "Referer" to referer,
+            "User-Agent" to userAgent,
+            "Accept" to "*/*",
+        )
         val cookies = mediaUrl.toHttpUrlOrNull()?.let(::cookieHeaderFor).orEmpty()
         if (cookies.isNotBlank()) headers["Cookie"] = cookies
         return headers
@@ -774,26 +863,11 @@ class LinkResolver(
             title.contains("inicia sesión") || description.contains("log in to x")
     }
 
-    private fun headersFor(network: SocialNetwork): Map<String, String> {
-        val referer = when (network) {
-            SocialNetwork.X -> "https://x.com/"
-            SocialNetwork.TIKTOK -> "https://www.tiktok.com/"
-            SocialNetwork.INSTAGRAM -> "https://www.instagram.com/"
-            SocialNetwork.FACEBOOK -> "https://www.facebook.com/"
-        }
-        return mapOf(
-            "Referer" to referer,
-            "User-Agent" to MOBILE_UA,
-            "Accept" to "*/*",
-        )
-    }
-
-    companion object {
-        private const val MOBILE_UA =
-            "Mozilla/5.0 (Linux; Android 14; Pixel 6) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-        private const val DESKTOP_UA =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private companion object {
+        const val MIN_HOST_INTERVAL_MS = 1_200L
+        const val RETRY_FALLBACK_MS = 3_000L
+        const val MAX_RETRY_DELAY_MS = 8_000L
+        const val CACHE_TTL_MS = 10 * 60 * 1_000L
+        const val MAX_CACHE_ENTRIES = 40
     }
 }

@@ -4,6 +4,16 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Remaining-time notification while a browser tab is open. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Optional hard block: cover the open browser tab when the budget is spent. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Enforces the daily budget while a browser tab is open. USE_EXACT_ALARM is
+         granted at install time on Android 13+, which is what keeps the limit
+         precise while the app is in the background. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <queries>
         <intent>
@@ -136,6 +146,21 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- Enforces the daily budget while a browser tab opened from No-Scroller
+             is open. Alarms are used instead of a service because the system
+             stops a background service of an idle app after about a minute. -->
+        <receiver
+            android:name=".tabs.TabAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".tabs.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

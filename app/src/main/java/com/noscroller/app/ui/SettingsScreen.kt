@@ -168,23 +168,6 @@ fun SettingsScreen(
                 }
 
                 item {
-                    SectionCard(
-                        title = stringResource(R.string.idle_timeout),
-                        subtitle = stringResource(R.string.idle_timeout_desc),
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(10, 20, 30, 60).forEach { seconds ->
-                                ExpressiveChip(
-                                    label = stringResource(R.string.seconds_value, seconds),
-                                    selected = settings.idleSeconds == seconds,
-                                    onClick = { vm.setIdleSeconds(seconds) },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                item {
                     SectionCard(title = stringResource(R.string.privacy)) {
                         SettingSwitchRow(
                             title = stringResource(R.string.public_resolvers),
@@ -198,6 +181,15 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                }
+
+                item {
+                    SectionCard(
+                        title = stringResource(R.string.anon_title),
+                        subtitle = stringResource(R.string.anon_desc),
+                    ) {
+                        InfoLine(stringResource(R.string.anon_note))
                     }
                 }
 
@@ -226,9 +218,38 @@ fun SettingsScreen(
                 }
 
                 item {
-                    SectionCard(title = stringResource(R.string.notifications)) {
-                        InfoLine(stringResource(R.string.notifications_desc))
-                        Spacer(Modifier.height(10.dp))
+                    SectionCard(
+                        title = stringResource(R.string.notifications),
+                        subtitle = stringResource(R.string.notifications_desc),
+                    ) {
+                        SettingSwitchRow(
+                            title = stringResource(R.string.notif_timer_title_row),
+                            description = stringResource(R.string.notif_timer_desc_row),
+                            checked = settings.notificationsEnabled,
+                            onCheckedChange = vm::setNotificationsEnabled,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        SettingSwitchRow(
+                            title = stringResource(R.string.overlay_title_row),
+                            description = stringResource(R.string.overlay_desc_row),
+                            checked = settings.blockOverlayEnabled,
+                            onCheckedChange = vm::setBlockOverlayEnabled,
+                        )
+                        if (settings.blockOverlayEnabled && !Settings.canDrawOverlays(context)) {
+                            Spacer(Modifier.height(10.dp))
+                            ExpressiveOutlinedButton(
+                                text = stringResource(R.string.grant_overlay),
+                                onClick = {
+                                    val intent = Intent(
+                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:${context.packageName}"),
+                                    )
+                                    runCatching { context.startActivity(intent) }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        Spacer(Modifier.height(14.dp))
                         InfoLine(stringResource(R.string.background_desc))
                     }
                 }
